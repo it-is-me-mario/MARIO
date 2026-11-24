@@ -1008,6 +1008,47 @@
       "runnable": true
     },
     {
+      "id": "oecd--04",
+      "guide": "oecd",
+      "notebook": "source/notebooks/parsers/oecd/walkthrough_oecd.ipynb",
+      "parser": "parse_oecd",
+      "cell": 16,
+      "fingerprint": "523ffebe98d9054c9f05c2dde7056a97fda9a9a2c5579824292369753c030951",
+      "parameters": {
+        "path": "/path/to/2021-2024.zip",
+        "year": 2021,
+        "price_basis": "CP"
+      },
+      "runnable": true
+    },
+    {
+      "id": "oecd--05",
+      "guide": "oecd",
+      "notebook": "source/notebooks/parsers/oecd/walkthrough_oecd.ipynb",
+      "parser": "parse_oecd",
+      "cell": 16,
+      "fingerprint": "929b1e91ca5bb2b6b0255ece53ebf50985d9309205517ebc93348faad5ebbe58",
+      "parameters": {
+        "path": "/path/to/2021-2024.zip",
+        "year": 2022,
+        "price_basis": "PYP"
+      },
+      "runnable": true
+    },
+    {
+      "id": "oecd--06",
+      "guide": "oecd",
+      "notebook": "source/notebooks/parsers/oecd/walkthrough_oecd.ipynb",
+      "parser": "parse_oecd",
+      "cell": 18,
+      "fingerprint": "65a0605e423272bfef4fe119a615f6a70023b05b134d8c08c4f284452e4314eb",
+      "parameters": {
+        "path": "/path/to/ICIO2023econZ.zip",
+        "year": 2019
+      },
+      "runnable": true
+    },
+    {
       "id": "statcan--01",
       "guide": "statcan",
       "notebook": "source/notebooks/parsers/statcan/walkthrough_statcan.ipynb",

@@ -1,11 +1,13 @@
-"""Direct file-based parser for OECD ICIO CSV bundles."""
+"""Read OECD ICIO inter-country tables from local distributions."""
 
 from __future__ import annotations
 
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 import logging
 from pathlib import Path
 import re
+from zipfile import BadZipFile, ZipFile
 
 import numpy as np
 import pandas as pd
@@ -13,21 +15,28 @@ import pandas as pd
 from mario.log_exc.exceptions import WrongFormat, WrongInput
 from mario.log_exc.logger import log_time
 from mario.model.conventions import _MASTER_INDEX
+from mario.parsers.oecd_rdata import is_flow_file, read_oecd_rdata
 from mario.parsers.specs import (
-    OECD_ICIO_FACTOR_ROWS,
     OECD_ICIO_FACTOR_UNIT,
     OECD_ICIO_FINAL_DEMAND_CODES,
     OECD_ICIO_SATELLITE_PLACEHOLDER,
     OECD_ICIO_SATELLITE_UNIT,
-    OECD_ICIO_SOURCE,
+    OECD_ICIO_PYP_URL,
+    OECD_ICIO_SOURCE_URL,
 )
 from mario.utils import rename_index
 
 logger = logging.getLogger(__name__)
 
-_YEAR_FILE_RE = re.compile(r"^(?P<year>\d{4})(?:_SML)?\.csv$", flags=re.IGNORECASE)
-_EXTENDED_RE = re.compile(r"(?:^|[_ -])EXT(?:$|[_ -])|extended", flags=re.IGNORECASE)
-_REGULAR_RE = re.compile(r"(?:^|[_ -])REG(?:$|[_ -])|regular|_SML(?:$|[_ -])", flags=re.IGNORECASE)
+_YEAR_FILE_RE = re.compile(
+    r"^(?:ICIO(?P<release>\d{4})?[_-]?(?P<basis>CP|PYP)?[_-]?)?"
+    r"(?P<year>\d{4})(?:[_-](?P<suffix>SML|REG|EXT|PROJECTED|PYP|CP))?\.csv$",
+    re.IGNORECASE,
+)
+_EXTENDED_RE = re.compile(r"(?:^|[_ .-])EXT(?:$|[_ .-])|extended", flags=re.IGNORECASE)
+_REGULAR_RE = re.compile(r"(?:^|[_ .-])(?:REG|SML)(?:$|[_ .-])|regular", flags=re.IGNORECASE)
+_TOTAL_LABELS = {"OUT", "TOTAL", "TOT", "OUTPUT", "GO"}
+_FINAL_CODES = {*OECD_ICIO_FINAL_DEMAND_CODES, "P33", "FD", "FD_RESIDUAL"}
 _ICIO_REGION_AGGREGATES = {
     "CN1": "CHN",
     "CN2": "CHN",
@@ -38,96 +47,160 @@ _ICIO_REGION_AGGREGATES = {
 
 @dataclass(frozen=True)
 class OECDICIOLayout:
-    """Filesystem layout and metadata for one OECD ICIO CSV file."""
+    """A yearly table on disk or inside an ICIO distribution archive."""
 
-    root: Path
     data_path: Path
     year: int
     edition: str | None = None
+    price_basis: str = "CP"
+    members: tuple[str, ...] = ()
+    release: str | None = None
+    paired_release: bool = False
+    rdata: bool = False
     notes: tuple[str, ...] = ()
 
     @property
     def dataset_name(self) -> str:
-        """Return a compact dataset label suitable for ``Database.name``."""
         suffix = f" {self.edition}" if self.edition else ""
-        return f"OECD ICIO {self.year}{suffix}"
+        basis = " PYP" if self.price_basis == "PYP" else ""
+        return f"OECD ICIO {self.year}{suffix}{basis}"
 
     @property
-    def price(self) -> str | None:
-        """Return the price metadata stored in MARIO."""
+    def price(self) -> None:
+        # ICIO CP/PYP identifies the source file, separate from the model price convention.
         return None
 
     @property
     def source(self) -> str:
-        """Return the canonical source string stored in MARIO metadata."""
-        if self.edition is None:
-            return OECD_ICIO_SOURCE
-        return f"{OECD_ICIO_SOURCE} ({self.edition} ICIO)"
+        url = OECD_ICIO_PYP_URL if self.paired_release else OECD_ICIO_SOURCE_URL
+        release = f" ({self.release} edition)" if self.release else ""
+        return f"OECD Inter-Country Input-Output tables{release}: {url}"
 
 
-def _infer_edition(path: Path) -> str | None:
-    """Infer whether a local OECD ICIO bundle is regular or extended."""
-    for candidate in [path, *path.parents]:
-        name = candidate.name
-        if _EXTENDED_RE.search(name):
-            return "extended"
-        if _REGULAR_RE.search(name):
-            return "regular"
-    return None
+def _csv_layout(path: Path, members: tuple[str, ...], *, paired=False) -> OECDICIOLayout | None:
+    name = Path(members[-1]).name if members else path.name
+    match = _YEAR_FILE_RE.fullmatch(name)
+    if match is None:
+        return None
+    parts = [part for member in reversed(members) for part in reversed(Path(member).parts)]
+    parts.extend(reversed(path.parts))
+    edition = None
+    for part in parts:
+        if _EXTENDED_RE.search(part):
+            edition = "extended"
+            break
+        if _REGULAR_RE.search(part):
+            edition = "regular"
+            break
+    basis = (match["basis"] or match["suffix"] or "").upper()
+    basis = "PYP" if basis == "PYP" else "CP"
+    paired = paired or basis == "PYP" or (match["suffix"] or "").upper() == "PROJECTED"
+    release = match["release"]
+    if not release:
+        for part in parts:
+            release_match = re.fullmatch(r"ICIO[_ -]?(20\d{2})", part, re.I)
+            if release_match:
+                release = release_match[1]
+                break
+    if paired:
+        edition = edition or "regular"
+    return OECDICIOLayout(
+        data_path=path, year=int(match["year"]), edition=edition, price_basis=basis,
+        members=members, release=release, paired_release=paired,
+        notes=("OECD ICIO input: " + " / ".join((path.name, *members)),),
+    )
 
 
-def detect_oecd_icio_layout(path: str | Path, *, year: int | None = None) -> OECDICIOLayout:
-    """Resolve the OECD ICIO CSV file used for one parse request."""
+def _archive_layouts(path, archive, members=(), *, paired=False, price_basis=None):
+    names = archive.namelist()
+    paired = paired or any("PYP" in Path(name).name.upper() for name in names)
+    for name in names:
+        member = Path(name)
+        if "__MACOSX" in member.parts or member.name.startswith("._"):
+            continue
+        chain = (*members, name)
+        if member.suffix.lower() == ".csv":
+            candidate = _csv_layout(path, chain, paired=paired)
+            if candidate:
+                yield candidate
+        elif not members and member.suffix.lower() == ".zip":
+            tokens = re.split(r"[^A-Z]+", member.stem.upper().replace("CURRENTPRICES", "CP"))
+            opposite_basis = {"CP": "PYP", "PYP": "CP"}.get(price_basis)
+            if opposite_basis in tokens and price_basis not in tokens:
+                continue
+            with archive.open(name) as inner, ZipFile(inner) as nested:
+                yield from _archive_layouts(path, nested, chain, paired=paired)
+
+
+def detect_oecd_icio_layout(
+    path: str | Path, *, year: int | None = None, price_basis: str | None = None,
+) -> OECDICIOLayout:
+    """Resolve a unique year and price basis across loose and archived tables."""
     source = Path(path)
     if not source.exists():
         raise FileNotFoundError(source)
-
-    if source.is_file():
-        if source.suffix.lower() != ".csv":
-            raise WrongInput("OECD ICIO parsing expects a local .csv file or a directory containing yearly .csv files.")
-        match = _YEAR_FILE_RE.match(source.name)
-        if match is None:
-            raise WrongInput("OECD ICIO files should be named <year>.csv or <year>_SML.csv.")
-        parsed_year = int(match.group("year"))
-        if year is not None and parsed_year != year:
-            raise WrongInput(
-                f"The selected OECD ICIO file contains year {parsed_year}, not {year}."
-            )
-        return OECDICIOLayout(
-            root=source.parent,
-            data_path=source,
-            year=parsed_year,
-            edition=_infer_edition(source.parent),
+    basis = price_basis.upper() if isinstance(price_basis, str) else price_basis
+    if basis not in (None, "CP", "PYP"):
+        raise WrongInput("price_basis should be 'CP' or 'PYP' for ICIO.")
+    candidates = []
+    paths = source.rglob("*") if source.is_dir() else (source,)
+    rdata = False
+    for child in paths:
+        if not child.is_file() or child.name.startswith("._"):
+            continue
+        if any(part == "__MACOSX" or part.endswith(".download") for part in child.parts):
+            continue
+        if is_flow_file(child):
+            rdata = True
+            continue
+        if child.suffix.lower() == ".csv":
+            candidate = _csv_layout(child, ())
+            if candidate:
+                candidates.append(candidate)
+        elif child.suffix.lower() == ".zip":
+            span = re.search(r"(\d{4})-(\d{4})", child.stem)
+            if year is not None and span and not int(span[1]) <= year <= int(span[2]):
+                continue
+            try:
+                with ZipFile(child) as archive:
+                    candidates.extend(_archive_layouts(child, archive, price_basis=basis))
+            except BadZipFile as exc:
+                raise WrongFormat(f"Invalid or incomplete OECD ICIO ZIP: {child}") from exc
+    selected = [
+        c for c in candidates
+        if (year is None or c.year == year) and (basis is None or c.price_basis == basis)
+    ]
+    if not candidates and rdata and basis != "PYP":
+        if year is None:
+            raise WrongInput("Specify year when reading OECD ICIO RData time series.")
+        return OECDICIOLayout(source, year, rdata=True)
+    if len(selected) != 1:
+        available = ", ".join(
+            f"{c.year} {c.price_basis} ({c.members[-1] if c.members else c.data_path.name})"
+            for c in sorted(candidates, key=lambda c: (c.year, c.price_basis))[:12]
         )
-
-    candidates = sorted(
-        child
-        for child in source.rglob("*.csv")
-        if child.is_file() and _YEAR_FILE_RE.match(child.name)
-    )
-    if not candidates:
-        raise WrongInput("No OECD ICIO yearly csv file was found in the selected directory.")
-
-    if year is not None:
-        candidates = [
-            child for child in candidates if int(_YEAR_FILE_RE.match(child.name).group("year")) == year
-        ]
-        if not candidates:
-            raise WrongInput(f"No OECD ICIO csv file was found for year {year}.")
-
-    if len(candidates) > 1:
-        years = sorted(int(_YEAR_FILE_RE.match(child.name).group("year")) for child in candidates)
-        raise WrongInput(
-            "More than one OECD ICIO csv file matches the selected directory. "
-            f"Please specify year or point to one file. Available years: {years}"
-        )
-
-    return detect_oecd_icio_layout(candidates[0], year=year)
+        reason = "Multiple ICIO tables match" if selected else "No matching ICIO table"
+        raise WrongInput(f"{reason} in {source}. Specify year and price_basis or select one edition's file. "
+                         f"Available tables: {available or 'none'}.")
+    return selected[0]
 
 
-def _read_oecd_icio_frame(path: Path) -> pd.DataFrame:
+@contextmanager
+def _open_csv(layout):
+    if not layout.members:
+        yield layout.data_path
+        return
+    with ExitStack() as stack:
+        stream = layout.data_path
+        for member in layout.members:
+            archive = stack.enter_context(ZipFile(stream))
+            stream = stack.enter_context(archive.open(member))
+        yield stream
+
+
+def _read_oecd_icio_frame(path) -> pd.DataFrame:
     """Read one OECD ICIO csv file into a dense numeric dataframe."""
-    log_time(logger, f"Parser: reading OECD ICIO file {path.name}.", "info")
+    log_time(logger, f"Parser: reading OECD ICIO file {getattr(path, 'name', path)}.", "info")
     frame = pd.read_csv(path, index_col=0, low_memory=False)
     frame.index = frame.index.astype(str)
     frame.columns = frame.columns.astype(str)
@@ -149,6 +222,19 @@ def _split_regional_code(code: str) -> tuple[str, str]:
         raise WrongFormat(f"Expected a regional OECD code with one underscore, got {code!r}.")
     region, item = code.split("_", 1)
     return region, item
+
+
+def _country_first_labels(frame: pd.DataFrame) -> pd.DataFrame:
+    """Recognise item_country input by its final-demand codes on the column axis."""
+    columns = frame.columns
+    if any(code.partition("_")[2] in _FINAL_CODES for code in columns):
+        return frame
+    if any(code.rpartition("_")[0] in _FINAL_CODES for code in columns):
+        def country_first(code):
+            item, separator, country = code.rpartition("_")
+            return f"{country}_{item}" if separator else code
+        return frame.rename(index=country_first, columns=country_first)
+    return frame
 
 
 def _remap_oecd_icio_code(code: str) -> str:
@@ -227,11 +313,18 @@ def parse_oecd_icio(
     path: str | Path,
     *,
     year: int | None = None,
+    price_basis: str | None = None,
+    use_published_output: bool = False,
 ) -> tuple[dict[str, dict[str, pd.DataFrame]], dict[str, dict[str, list[str]]], dict[str, pd.DataFrame], OECDICIOLayout]:
     """Parse one OECD ICIO CSV file into canonical MARIO IOT blocks."""
-    layout = detect_oecd_icio_layout(path, year=year)
-    frame = _read_oecd_icio_frame(layout.data_path)
-    frame, layout = _aggregate_oecd_icio_split_regions(frame, layout)
+    layout = detect_oecd_icio_layout(path, year=year, price_basis=price_basis)
+    if layout.rdata:
+        frame, release = read_oecd_rdata(layout.data_path, layout.year)
+        layout = replace(layout, release=release, notes=("OECD ICIO R time-series flow objects.",))
+    else:
+        with _open_csv(layout) as source:
+            frame = _read_oecd_icio_frame(source)
+    frame, layout = _aggregate_oecd_icio_split_regions(_country_first_labels(frame), layout)
 
     all_columns = frame.columns.tolist()
     all_rows = frame.index.tolist()
@@ -239,25 +332,28 @@ def parse_oecd_icio(
     sector_columns = [
         code
         for code in all_columns
-        if code != "OUT" and _split_regional_code(code)[1] not in set(OECD_ICIO_FINAL_DEMAND_CODES)
+        if code not in _TOTAL_LABELS and _split_regional_code(code)[1] not in _FINAL_CODES
     ]
     final_demand_columns = [
         code
         for code in all_columns
-        if code != "OUT" and _split_regional_code(code)[1] in set(OECD_ICIO_FINAL_DEMAND_CODES)
+        if code not in _TOTAL_LABELS and _split_regional_code(code)[1] in _FINAL_CODES
     ]
-    factor_rows = [label for label in all_rows if label in OECD_ICIO_FACTOR_ROWS]
-    sector_rows = [label for label in all_rows if label not in set(factor_rows) | {"OUT"}]
+    tax_rows = [label for label in all_rows if label == "TLS" or label == "TAXSUB" or label.endswith("_TAXSUB")]
+    value_added_rows = [label for label in all_rows if label in ("VA", "VALU")]
+    factor_set = set(tax_rows + value_added_rows)
+    excluded_rows = factor_set | _TOTAL_LABELS
+    factor_rows = [label for label in all_rows if label in factor_set]
+    sector_rows = [label for label in all_rows if label not in excluded_rows]
 
     if not sector_columns:
         raise WrongFormat("Could not detect the OECD ICIO inter-industry columns.")
     if not final_demand_columns:
         raise WrongFormat("Could not detect the OECD ICIO final-demand columns.")
-    missing_factors = [label for label in OECD_ICIO_FACTOR_ROWS if label not in factor_rows]
-    if missing_factors:
-        raise WrongFormat(
-            f"The OECD ICIO file is missing required factor rows: {missing_factors}."
-        )
+    if not tax_rows or len(value_added_rows) != 1:
+        raise WrongFormat("Expected product taxes and one value-added row in the OECD ICIO file.")
+    if len(sector_rows) != len(set(sector_rows)) or len(sector_columns) != len(set(sector_columns)):
+        raise WrongFormat("Repeated industry codes in the OECD ICIO table.")
     if set(sector_rows) != set(sector_columns):
         raise WrongFormat(
             "OECD ICIO sector rows and sector columns do not describe the same regional-sector axis."
@@ -295,6 +391,13 @@ def parse_oecd_icio(
     final_demand_codes = list(dict.fromkeys(final_demand_items))
 
     matrices = {"baseline": {"Z": Z, "Y": Y, "V": V, "E": E, "EY": EY}}
+    if use_published_output:
+        output_columns = [code for code in all_columns if code in _TOTAL_LABELS]
+        if len(output_columns) != 1:
+            raise WrongFormat("Expected one published output column in the OECD ICIO table.")
+        output = frame.loc[sector_codes, output_columns[0]].to_frame("production")
+        output.index = sector_axis
+        matrices["baseline"]["X"] = output
     units = {
         _MASTER_INDEX["s"]: pd.DataFrame(
             {"unit": [OECD_ICIO_FACTOR_UNIT] * len(dict.fromkeys(sector_items))},

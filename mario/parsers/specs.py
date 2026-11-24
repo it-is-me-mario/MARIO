@@ -171,13 +171,11 @@ EMERGING_CO2_LABELS = (
 
 
 OECD_ICIO_SOURCE_URL = "https://www.oecd.org/en/data/datasets/inter-country-input-output-tables.html"
-OECD_ICIO_SOURCE = (
-    "OECD Inter-Country Input-Output tables page "
-    f"(2025 edition): {OECD_ICIO_SOURCE_URL}"
+OECD_ICIO_PYP_URL = (
+    "https://www.oecd.org/en/data/datasets/global-value-chain-data-across-trade-multinationals-and-services.html"
 )
 OECD_ICIO_FINAL_DEMAND_CODES = ("HFCE", "NPISH", "GGFC", "GFCF", "INVNT", "DPABR", "DIRP")
-OECD_ICIO_FACTOR_ROWS = ("TLS", "VA")
-OECD_ICIO_FACTOR_UNIT = "nominal million USD"
+OECD_ICIO_FACTOR_UNIT = "million USD"
 OECD_ICIO_SATELLITE_UNIT = "None"
 OECD_ICIO_SATELLITE_PLACEHOLDER = "-"
 OECD_IOT_SOURCE_URL = "https://www.oecd.org/en/data/datasets/input-output-tables.html"

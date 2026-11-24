@@ -1698,6 +1698,8 @@ def parse_oecd(
     path: str | None = None,
     *,
     dataset: str = "ICIO",
+    price_basis: str | None = None,
+    use_published_output: bool = False,
     year: int | None = None,
     country: str | None = None,
     timeout: int = 60,
@@ -1710,11 +1712,11 @@ def parse_oecd(
 
     The parser exposes three OECD families behind one entry point:
 
-    * ``dataset="ICIO"``: local OECD ICIO csv bundles from the official OECD
-      inter-country input-output tables page. Both ``<year>.csv`` and regular
-      ``<year>_SML.csv`` naming conventions are supported. MARIO aggregates
-      the split-country labels ``CN1``/``CN2`` into ``CHN`` and
-      ``MX1``/``MX2`` into ``MEX``.
+    * ``dataset="ICIO"``: regular and extended annual inter-country tables, at
+      current or previous-year prices. Pass a CSV, ZIP (including paired
+      CP/PYP archives), or directory. OECD R time series require the econZ and
+      econOther files from one release, a year and base R (Rscript). MARIO aggregates split-country
+      industries CN1/CN2 and MX1/MX2 to CHN and MEX.
     * ``dataset="IOT"``: local OECD national Input-Output total tables such as
       ``CZE2014ttl.csv`` from the official OECD IOT release page.
     * ``dataset="SUT"``: annual OECD Supply and Use Tables pulled directly from
@@ -1728,6 +1730,12 @@ def parse_oecd(
         ``"IOT"``. Ignored for ``dataset="SUT"``.
     dataset : str, optional
         one of ``"ICIO"``, ``"IOT"``, or ``"SUT"``.
+    price_basis : {"CP", "PYP"}, optional
+        Select the current-price or previous-year-price file in an ICIO distribution.
+        Omit when the source identifies a single table. Values are imported as published.
+    use_published_output : bool, optional
+        For ICIO, import the published industry output vector as ``X``. By default
+        MARIO calculates production from intermediate and final sales.
     year : int, optional
         reference year to select when ``path`` points to a directory, or the
         SDMX year when ``dataset="SUT"``.
@@ -1750,7 +1758,8 @@ def parse_oecd(
     -----
     MARIO currently parses the economic OECD tables only. The OECD parser does
     not yet attach environmental extensions, so the resulting databases should
-    not be interpreted as environmentally extended tables.
+    not be interpreted as environmentally extended tables. See the
+    :doc:`OECD guide </notebooks/parsers/oecd/walkthrough_oecd>` for archive examples.
     """
     dataset_name = str(dataset).upper()
     add_extensions = kwargs.pop("add_extensions", None)
@@ -1760,11 +1769,16 @@ def parse_oecd(
             "Environmental extensions are not implemented yet."
         )
 
+    if (price_basis is not None or use_published_output) and dataset_name != "ICIO":
+        raise WrongInput("price_basis and use_published_output apply to the ICIO distribution.")
+
     if dataset_name == "ICIO":
         validate_parse_request(table="IOT", model=model)
         if path is None:
             raise WrongInput("path is required for OECD dataset='ICIO'.")
-        matrices, indeces, units, layout = parse_oecd_icio(path=path, year=year)
+        matrices, indeces, units, layout = parse_oecd_icio(
+            path=path, year=year, price_basis=price_basis, use_published_output=use_published_output,
+        )
         table_kind = "IOT"
     elif dataset_name == "IOT":
         validate_parse_request(table="IOT", model=model)
@@ -1789,7 +1803,8 @@ def parse_oecd(
     else:
         raise WrongInput("dataset should be one of ['ICIO', 'IOT', 'SUT'].")
 
-    return models[model](
+    published_output = matrices["baseline"].get("X") if use_published_output else None
+    result = models[model](
         name=name or layout.dataset_name,
         table=table_kind,
         source=layout.source,
@@ -1797,9 +1812,22 @@ def parse_oecd(
         price=layout.price,
         init_by_parsers={"matrices": matrices, "_indeces": indeces, "units": units},
         notes=list(getattr(layout, "notes", ())),
-        calc_all=calc_all,
+        calc_all=calc_all if published_output is None else False,
         **kwargs,
     )
+    if dataset_name == "ICIO":
+        provenance = {"price_basis": layout.price_basis, "release": layout.release}
+        if model == "ModelState":
+            result.metadata.extra["oecd_icio"] = provenance
+            if published_output is not None:
+                result.metadata.extra["reference_output_blocks"] = ["X"]
+        else:
+            result.info["oecd_icio"] = provenance
+    if published_output is not None:
+        result.set_block("X", published_output)
+        if calc_all and model == "Database":
+            result.calc_all()
+    return result
 
 
 @with_parser_compute_profile

@@ -7,6 +7,7 @@ prune mariopy.egg-info
 recursive-include mario *.json
 recursive-include mario *.json.gz
 recursive-include mario *.py
+include mario/parsers/oecd_rdata.R
 recursive-include mario *.stats
 recursive-include mario *.csv
 recursive-include mario *.xlsx

@@ -128,6 +128,10 @@ Example verification
 * Source-specific calls need the stated release, files and options. When those
   inputs are unavailable, check signatures and data requirements and explicitly
   report that full execution was not performed.
+* For OECD ICIO, compare Z, Y and factor rows against the selected annual
+  source. Exercise both members of a paired CP/PYP archive, historical tax
+  rows and the projected CP layout. For R objects, check the year axis, the
+  treatment of taxes in value added and any final-demand residual.
 * For locally supplied EXIOBASE MRSUT bundles, compare all four matrices' row
   and column labels, order and units with the supported layout. Verify imported
   cells against the source, including the supply transpose. Treat ``meta.json``

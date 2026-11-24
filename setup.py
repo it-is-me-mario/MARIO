@@ -53,7 +53,7 @@ setup(
     package_data={
         "mario.settings": ["*.yaml", "*.csv"],
         "mario.clusters": ["*.yaml", "*.xlsx"],
-        "mario.parsers": ["*.csv", "*.yaml"],
+        "mario.parsers": ["*.csv", "*.yaml", "*.R"],
         "mario.database_profiles": ["data/concordances/*.json", "data/concordances/*.json.gz"],
         "mario.test":["*.xlsx"],
         "mario.ops.cvxlab_models": [

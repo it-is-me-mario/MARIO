@@ -259,8 +259,8 @@ def _build_oecd_sut_frames():
 
 
 def test_parse_oecd_file_returns_iot_blocks(tmp_path):
-    source_dir = tmp_path / "2016-2022_EXT"
-    source_dir.mkdir()
+    source_dir = tmp_path / "ICIO2025" / "2016-2022_EXT"
+    source_dir.mkdir(parents=True)
     source = _write_oecd_sample_csv(source_dir, year=2022)
 
     database = parse_oecd(path=str(source), calc_all=False)
@@ -421,3 +421,99 @@ def test_oecd_sdmx_403_raises_actionable_wronginput():
             year=2022,
             session=ForbiddenSession(),
         )
+
+
+def test_icio_paired_archive_and_projected_cp(tmp_path):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    cp = pd.read_csv(_write_oecd_sample_csv(tmp_path, year=2023), index_col=0)
+    cp.iloc[0, -1] += 17  # A published output can differ from the sum of sales.
+    pyp = (cp * 2).rename(index={"OUT": "TOT"}, columns={"OUT": "TOTAL"})
+    archive = tmp_path / "2021-2024.zip"
+    with ZipFile(archive, "w") as bundle:
+        for member, frame, name in [
+            ("CP.zip", cp, "2023_PROJECTED.csv"), ("PYP.zip", pyp, "ICIO_PYP_2023.csv")
+        ]:
+            nested = BytesIO()
+            with ZipFile(nested, "w") as inner:
+                inner.writestr("data/" + name, frame.to_csv())
+            bundle.writestr(member, nested.getvalue())
+    with pytest.raises(WrongInput, match="Multiple ICIO"):
+        parse_oecd(archive, year=2023)
+    a = parse_oecd(archive, year=2023, price_basis="CP")
+    b = parse_oecd(archive, year=2023, price_basis="pyp")
+    for key in ["Z", "Y", "V"]:
+        pd.testing.assert_frame_equal(getattr(a, key) * 2, getattr(b, key))
+    published = parse_oecd(archive, year=2023, price_basis="CP", use_published_output=True)
+    assert published.X.iloc[0, 0] == cp.iloc[0, -1] == a.X.iloc[0, 0] + 17
+    assert published.z.iloc[0, 0] == published.Z.iloc[0, 0] / cp.iloc[0, -1]
+    assert a.info["oecd_icio"]["price_basis"] == "CP"
+    assert b.info["oecd_icio"]["price_basis"] == "PYP"
+    a.parse_scenario("parse_oecd", path=archive, year=2023, price_basis="PYP",
+                     use_published_output=True, new_scenario="PYP")
+    assert a.get_block_as_pandas("X", scenario="PYP").iloc[0, 0] == cp.iloc[0, -1] * 2
+    assert "nominal" not in b.units["Sector"].iloc[0, 0]
+    with pytest.raises(WrongInput, match="No matching"):
+        parse_oecd(archive, year=2012)
+
+
+def test_icio_historical_archive_preserves_regional_taxes(tmp_path):
+    from zipfile import ZipFile
+
+    frame = pd.read_csv(_write_oecd_sample_csv(tmp_path, year=2012), index_col=0)
+    frame = frame.rename(index={"OUT": "OUTPUT", "VA": "VALU", "TLS": "AAA_TAXSUB"},
+                         columns={"OUT": "TOTAL", "BBB_GFCF": "BBB_P33"})
+    frame.loc["BBB_TAXSUB"] = -frame.loc["AAA_TAXSUB"]
+    archive = tmp_path / "ICIO2018_2012.zip"
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("ICIO2018_2012.csv", frame.to_csv())
+    db = parse_oecd(archive)
+    assert db.meta.year == 2012 and "2018 edition" in db.meta.source
+    assert list(db.V.index) == ["AAA_TAXSUB", "VALU", "BBB_TAXSUB"]
+    assert db.V.loc["BBB_TAXSUB"].sum() == -10
+    assert "P33" in db.Y.columns.get_level_values("Item")
+    def item_first(label):
+        country, sep, item = label.partition("_")
+        return f"{item}_{country}" if sep else label
+    transposed_codes = tmp_path / "ICIO2026_2012_SML.csv"
+    frame.rename(index=item_first, columns=item_first).to_csv(transposed_codes)
+    other = parse_oecd(transposed_codes)
+    for block in ("Z", "Y", "V"):
+        pd.testing.assert_frame_equal(getattr(db, block), getattr(other, block))
+
+
+def test_icio_rdata_time_series(tmp_path):
+    from shutil import which
+    import subprocess
+    from zipfile import ZipFile
+
+    runtime = which("Rscript")
+    if runtime is None:
+        pytest.skip("base R is required to generate the OECD time-series fixture")
+    subprocess.run([runtime, "--vanilla", "-e", """
+        years <- c("2011","2012")
+        sectors <- c("AAA_A01","BBB_A01")
+        countries <- c("AAA","BBB")
+        ICIO2025econZ <- array(1:8, c(2,2,2), dimnames=list(years,sectors,sectors))
+        ICIO2025econHFCE <- array(1:8, c(2,2,2), dimnames=list(sectors,countries,years))
+        ICIO2025econFD <- ICIO2025econHFCE + 1
+        ICIO2025econVA <- matrix(c(1,2,4,6), 2, dimnames=list(years,sectors))
+        ICIO2025econVAexTAX <- ICIO2025econVA - 1
+        save(ICIO2025econZ, file="ICIO2025econZ.RData")
+        save(ICIO2025econFD, ICIO2025econHFCE, ICIO2025econVA, ICIO2025econVAexTAX,
+             file="ICIO2025econOTHER.RData")
+    """], cwd=tmp_path, check=True)
+    bundle = tmp_path / "bundles"
+    bundle.mkdir()
+    for source in tmp_path.glob("*.RData"):
+        with ZipFile(bundle / source.with_suffix(".zip").name, "w") as archive:
+            archive.write(source, source.name)
+    db = parse_oecd(bundle, year=2012)
+    assert db.meta.year == 2012
+    assert db.Z.to_numpy().tolist() == [[2, 6], [4, 8]]
+    assert db.V.to_numpy().tolist() == [[1, 1], [1, 5]]
+    assert db.Y.xs("FD_RESIDUAL", level="Item", axis=1).sum().sum() == 4
+    assert db.Y.sum().sum() == 30
+    with pytest.raises(WrongInput, match="Specify year"):
+        parse_oecd(bundle)
