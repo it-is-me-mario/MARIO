@@ -13,7 +13,7 @@ from mario.log_exc.exceptions import WrongFormat, WrongInput
 
 # econA, econB and econVB contain derived coefficients and multipliers.
 _FLOW_FILE = re.compile(
-    r"^ICIO(?P<release>\d{4})?econ(?:Z|X|OTHER|FD|HFCE|NPISH|GGFC|GFCF|INVNT|"
+    r"^ICIO(?P<release>\d{4})?econ(?:Z|OTHER|FD|HFCE|NPISH|GGFC|GFCF|INVNT|"
     r"DPA(?:BR)?|VA(?:exTAX)?)\.(?:rda(?:ta)?|zip)$", re.I,
 )
 _R_EXTENSIONS = {".rdata", ".rda"}

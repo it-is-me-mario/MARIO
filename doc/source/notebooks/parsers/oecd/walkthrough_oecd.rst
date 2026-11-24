@@ -123,10 +123,8 @@ Inputs and options
    inner ZIP also works. If several releases contain the same year and basis,
    pass the file or folder of the intended release.
 
-   MARIO normally derives production ``X`` from intermediate and final sales.
-   To use the published industry output as the denominator for coefficients,
-   pass ``use_published_output=True``. The two values can differ in an OECD
-   current-price CSV.
+   MARIO calculates production ``X`` by summing each industry's intermediate
+   and final sales across destinations.
 
    Annual CSVs from earlier releases may carry their edition in the filename
    (for example ``ICIO2018_2012.csv``). The importer preserves regional

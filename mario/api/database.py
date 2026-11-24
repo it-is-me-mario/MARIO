@@ -357,15 +357,7 @@ class Database(CoreModel):
                 value.copy(deep=True) if hasattr(value, "copy") else copy.deepcopy(value)
             )
 
-        # A parser can identify published reference output that must survive a
-        # scenario import even though ordinary derived production is pruned.
-        reference_outputs = {
-            block: imported_blocks[block]
-            for block in state.metadata.extra.get("reference_output_blocks", ())
-            if block in imported_blocks
-        }
         self.matrices[scenario_name] = _prune_eager_parser_blocks(imported_blocks)
-        self.matrices[scenario_name].update(reference_outputs)
         self.info.setdefault("scenario_metadata", {})[scenario_name] = state.metadata.to_dict()
 
         for spec in state.metadata.extra.get("block_specs", ()):

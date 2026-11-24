@@ -1699,7 +1699,6 @@ def parse_oecd(
     *,
     dataset: str = "ICIO",
     price_basis: str | None = None,
-    use_published_output: bool = False,
     year: int | None = None,
     country: str | None = None,
     timeout: int = 60,
@@ -1732,10 +1731,8 @@ def parse_oecd(
         one of ``"ICIO"``, ``"IOT"``, or ``"SUT"``.
     price_basis : {"CP", "PYP"}, optional
         Select the current-price or previous-year-price file in an ICIO distribution.
-        Omit when the source identifies a single table. Values are imported as published.
-    use_published_output : bool, optional
-        For ICIO, import the published industry output vector as ``X``. By default
-        MARIO calculates production from intermediate and final sales.
+        Omit when the source identifies a single table. The selected basis is
+        recorded in ``db.info["oecd_icio"]["price_basis"]`` on the returned Database.
     year : int, optional
         reference year to select when ``path`` points to a directory, or the
         SDMX year when ``dataset="SUT"``.
@@ -1769,15 +1766,15 @@ def parse_oecd(
             "Environmental extensions are not implemented yet."
         )
 
-    if (price_basis is not None or use_published_output) and dataset_name != "ICIO":
-        raise WrongInput("price_basis and use_published_output apply to the ICIO distribution.")
+    if price_basis is not None and dataset_name != "ICIO":
+        raise WrongInput("price_basis applies to the ICIO distribution.")
 
     if dataset_name == "ICIO":
         validate_parse_request(table="IOT", model=model)
         if path is None:
             raise WrongInput("path is required for OECD dataset='ICIO'.")
         matrices, indeces, units, layout = parse_oecd_icio(
-            path=path, year=year, price_basis=price_basis, use_published_output=use_published_output,
+            path=path, year=year, price_basis=price_basis,
         )
         table_kind = "IOT"
     elif dataset_name == "IOT":
@@ -1803,7 +1800,6 @@ def parse_oecd(
     else:
         raise WrongInput("dataset should be one of ['ICIO', 'IOT', 'SUT'].")
 
-    published_output = matrices["baseline"].get("X") if use_published_output else None
     result = models[model](
         name=name or layout.dataset_name,
         table=table_kind,
@@ -1812,21 +1808,15 @@ def parse_oecd(
         price=layout.price,
         init_by_parsers={"matrices": matrices, "_indeces": indeces, "units": units},
         notes=list(getattr(layout, "notes", ())),
-        calc_all=calc_all if published_output is None else False,
+        calc_all=calc_all,
         **kwargs,
     )
     if dataset_name == "ICIO":
         provenance = {"price_basis": layout.price_basis, "release": layout.release}
         if model == "ModelState":
             result.metadata.extra["oecd_icio"] = provenance
-            if published_output is not None:
-                result.metadata.extra["reference_output_blocks"] = ["X"]
         else:
             result.info["oecd_icio"] = provenance
-    if published_output is not None:
-        result.set_block("X", published_output)
-        if calc_all and model == "Database":
-            result.calc_all()
     return result
 
 

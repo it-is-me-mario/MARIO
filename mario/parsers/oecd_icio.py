@@ -314,7 +314,6 @@ def parse_oecd_icio(
     *,
     year: int | None = None,
     price_basis: str | None = None,
-    use_published_output: bool = False,
 ) -> tuple[dict[str, dict[str, pd.DataFrame]], dict[str, dict[str, list[str]]], dict[str, pd.DataFrame], OECDICIOLayout]:
     """Parse one OECD ICIO CSV file into canonical MARIO IOT blocks."""
     layout = detect_oecd_icio_layout(path, year=year, price_basis=price_basis)
@@ -391,13 +390,6 @@ def parse_oecd_icio(
     final_demand_codes = list(dict.fromkeys(final_demand_items))
 
     matrices = {"baseline": {"Z": Z, "Y": Y, "V": V, "E": E, "EY": EY}}
-    if use_published_output:
-        output_columns = [code for code in all_columns if code in _TOTAL_LABELS]
-        if len(output_columns) != 1:
-            raise WrongFormat("Expected one published output column in the OECD ICIO table.")
-        output = frame.loc[sector_codes, output_columns[0]].to_frame("production")
-        output.index = sector_axis
-        matrices["baseline"]["X"] = output
     units = {
         _MASTER_INDEX["s"]: pd.DataFrame(
             {"unit": [OECD_ICIO_FACTOR_UNIT] * len(dict.fromkeys(sector_items))},

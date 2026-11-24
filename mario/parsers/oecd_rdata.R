@@ -3,7 +3,7 @@ args <- commandArgs(trailingOnly = TRUE)
 year <- args[[1]]
 destination <- args[[2]]
 flows <- list()
-wanted <- c("Z", "X", "FD", "HFCE", "NPISH", "GGFC", "GFCF", "INVNT", "DPA",
+wanted <- c("Z", "FD", "HFCE", "NPISH", "GGFC", "GFCF", "INVNT", "DPA",
             "DPABR", "VA", "VAEXTAX")
 
 annual <- function(value) {
@@ -80,10 +80,5 @@ for (category in names(y)) colnames(y[[category]]) <- paste(regions, category, s
 demand <- do.call(cbind, unname(y))
 accounts <- cbind(rbind(TLS = taxes, VA = va), matrix(0, 2, ncol(demand)))
 out <- rbind(cbind(z, demand), accounts)
-if (!is.null(flows[["X"]])) {
-    x <- drop(flows[["X"]])
-    if (!setequal(names(x), industries)) stop("Output industries differ from econZ")
-    out <- cbind(out, OUT = c(x[industries], 0, 0))
-}
 options(digits = 17)
 write.table(out, destination, sep = ",", col.names = NA, quote = FALSE)

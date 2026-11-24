@@ -443,16 +443,16 @@ def test_icio_paired_archive_and_projected_cp(tmp_path):
         parse_oecd(archive, year=2023)
     a = parse_oecd(archive, year=2023, price_basis="CP")
     b = parse_oecd(archive, year=2023, price_basis="pyp")
-    for key in ["Z", "Y", "V"]:
+    for key in ["Z", "Y", "V", "X"]:
         pd.testing.assert_frame_equal(getattr(a, key) * 2, getattr(b, key))
-    published = parse_oecd(archive, year=2023, price_basis="CP", use_published_output=True)
-    assert published.X.iloc[0, 0] == cp.iloc[0, -1] == a.X.iloc[0, 0] + 17
-    assert published.z.iloc[0, 0] == published.Z.iloc[0, 0] / cp.iloc[0, -1]
+    expected_output = a.Z.sum(axis=1) + a.Y.sum(axis=1)
+    pd.testing.assert_series_equal(a.X.iloc[:, 0], expected_output, check_names=False)
+    assert a.X.iloc[0, 0] == cp.iloc[0, -1] - 17
+    assert a.z.iloc[0, 0] == pytest.approx(a.Z.iloc[0, 0] / expected_output.iloc[0])
     assert a.info["oecd_icio"]["price_basis"] == "CP"
     assert b.info["oecd_icio"]["price_basis"] == "PYP"
-    a.parse_scenario("parse_oecd", path=archive, year=2023, price_basis="PYP",
-                     use_published_output=True, new_scenario="PYP")
-    assert a.get_block_as_pandas("X", scenario="PYP").iloc[0, 0] == cp.iloc[0, -1] * 2
+    a.parse_scenario("parse_oecd", path=archive, year=2023, price_basis="PYP", new_scenario="PYP")
+    pd.testing.assert_frame_equal(a.query("X", scenarios="PYP"), b.X)
     assert "nominal" not in b.units["Sector"].iloc[0, 0]
     with pytest.raises(WrongInput, match="No matching"):
         parse_oecd(archive, year=2012)
