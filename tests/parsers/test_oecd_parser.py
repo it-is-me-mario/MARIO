@@ -314,6 +314,34 @@ def test_parse_oecd_regular_sml_file_is_supported(tmp_path):
     assert database.meta.name == "OECD ICIO 2022 regular"
 
 
+@pytest.mark.parametrize("item_first", [False, True])
+def test_parse_oecd_icio_preserves_compound_regions_and_sector_labels(tmp_path, item_first):
+    source_dir = tmp_path / "Extended_2026"
+    source_dir.mkdir()
+    source = _write_oecd_sample_csv(source_dir, year=2020)
+    frame = pd.read_csv(source, index_col=0)
+
+    def encode(label):
+        country, separator, item = label.partition("_")
+        if not separator:
+            return label
+        region = {"AAA": "A2_X", "BBB": "E_O"}[country]
+        item = "O" if item == "A01" else item
+        return f"{item}_{region}" if item_first else f"{region}_{item}"
+
+    frame.rename(index=encode, columns=encode).to_csv(source)
+    database = parse_oecd(source, year=2020)
+
+    assert database.get_index("Region") == ["A2_X", "E_O"]
+    assert database.get_index("Sector") == ["O", "C17_18"]
+    assert database.get_index("Consumption category") == ["HFCE", "GFCF"]
+    assert database.Z.index.equals(database.Z.columns)
+    industry = ("A2_X", "Sector", "O")
+    assert database.Z.loc[industry, ("E_O", "Sector", "C17_18")] == 4.0
+    assert database.Y.loc[industry, ("A2_X", "Consumption category", "HFCE")] == 10.0
+    assert database.Y.loc[industry, ("E_O", "Consumption category", "GFCF")] == 40.0
+
+
 def test_parse_oecd_icio_aggregates_split_china_and_mexico_regions(tmp_path):
     source_dir = tmp_path / "2016-2022_EXT"
     source_dir.mkdir()

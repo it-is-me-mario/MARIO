@@ -1718,7 +1718,8 @@ def parse_oecd(
       current or previous-year prices. Pass a CSV, ZIP (including paired
       CP/PYP archives), or directory. OECD R time series require the econZ and
       econOther files from one release, a year and base R (Rscript). MARIO aggregates split-country
-      industries CN1/CN2 and MX1/MX2 to CHN and MEX.
+      industries CN1/CN2 and MX1/MX2 to CHN and MEX and retains compound
+      region codes such as A2_X and E_O on both axes.
     * ``dataset="IOT"``: local OECD national Input-Output total tables such as
       ``CZE2014ttl.csv`` from the official OECD IOT release page.
     * ``dataset="SUT"``: annual OECD Supply and Use Tables pulled directly from

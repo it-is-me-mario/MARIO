@@ -43,6 +43,10 @@ _ICIO_REGION_AGGREGATES = {
     "MX1": "MEX",
     "MX2": "MEX",
 }
+_ICIO_COMPOUND_REGIONS = {
+    "A2_X", "A7_X", "A9_X", "E_O", "F4_X", "F6_X",
+    "O_O", "S2_X", "S3_X", "S4_X", "S7_X", "S8_X",
+}
 
 
 @dataclass(frozen=True)
@@ -218,22 +222,36 @@ def _read_oecd_icio_frame(path) -> pd.DataFrame:
 
 def _split_regional_code(code: str) -> tuple[str, str]:
     """Split one OECD code into region prefix and item suffix."""
-    if "_" not in code:
-        raise WrongFormat(f"Expected a regional OECD code with one underscore, got {code!r}.")
-    region, item = code.split("_", 1)
+    region, separator, item = code.partition("_")
+    if not separator:
+        raise WrongFormat(f"Expected an OECD code with a region and an item, got {code!r}.")
+    suffix, _, remainder = item.partition("_")
+    compound_region = f"{region}_{suffix}"
+    if remainder and compound_region in _ICIO_COMPOUND_REGIONS:
+        return compound_region, remainder
     return region, item
 
 
 def _country_first_labels(frame: pd.DataFrame) -> pd.DataFrame:
     """Recognise item_country input by its final-demand codes on the column axis."""
-    columns = frame.columns
-    if any(code.partition("_")[2] in _FINAL_CODES for code in columns):
+    def has_final_demand(codes):
+        return any("_" in code and _split_regional_code(code)[1] in _FINAL_CODES for code in codes)
+
+    if has_final_demand(frame.columns):
         return frame
-    if any(code.rpartition("_")[0] in _FINAL_CODES for code in columns):
-        def country_first(code):
-            item, separator, country = code.rpartition("_")
-            return f"{country}_{item}" if separator else code
-        return frame.rename(index=country_first, columns=country_first)
+
+    def region_first(code):
+        item, separator, region = code.rpartition("_")
+        if not separator:
+            return code
+        prefix, _, group = item.rpartition("_")
+        compound_region = f"{group}_{region}"
+        if prefix and compound_region in _ICIO_COMPOUND_REGIONS:
+            return f"{compound_region}_{prefix}"
+        return f"{region}_{item}"
+
+    if has_final_demand(map(region_first, frame.columns)):
+        return frame.rename(index=region_first, columns=region_first)
     return frame
 
 
@@ -255,12 +273,12 @@ def _aggregate_oecd_icio_split_regions(
 
     changed_regions = sorted(
         {
-            original.split("_", 1)[0]
+            _split_regional_code(original)[0]
             for original, remapped in zip(frame.index.tolist(), remapped_index)
             if original != remapped and "_" in original
         }
         | {
-            original.split("_", 1)[0]
+            _split_regional_code(original)[0]
             for original, remapped in zip(frame.columns.tolist(), remapped_columns)
             if original != remapped and "_" in original
         }

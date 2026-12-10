@@ -135,6 +135,9 @@ Example verification
   source. Exercise both members of a paired CP/PYP archive, historical tax
   rows and the projected CP layout. For R objects, check the year axis, the
   treatment of taxes in value added and any final-demand residual.
+  For the 2026 annual files, check Regular and Extended inputs and verify that
+  compound region codes appear in both the industry and final-demand axes.
+  Confirm that industry codes such as ``C17_18`` are preserved.
   For the optional GHGFP account, compare all industry cells by region and
   activity code after applying the source's unit multiplier. Use the same
   GHGFP year for CP and PYP and check that missing observations fail
