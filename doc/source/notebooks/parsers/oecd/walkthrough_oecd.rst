@@ -1,5 +1,5 @@
 :page-type: Database guide
-:summary: Import OECD ICIO, national IOT or supply-use data.
+:summary: Import OECD ICIO, national IOT or supply-use data and optionally attach ICIO Scope 1 emissions.
 
 OECD
 ====
@@ -36,7 +36,9 @@ Inputs and options
    - OECD national IOT page: `Input-output tables <https://www.oecd.org/en/data/datasets/input-output-tables.html>`__
    - OECD SUT page: `Supply and use tables <https://www.oecd.org/en/data/datasets/supply-and-use-tables.html>`__
 
-   MARIO does not download OECD files automatically. For ``ICIO`` and national ``IOT``, the expected workflow is to download the source files manually and then point the parser to the local files. For ``SUT``, MARIO pulls the data directly from the official OECD SDMX API.
+   Supply local economic tables for ``ICIO`` and national ``IOT``. MARIO
+   can fetch optional ICIO emissions and national ``SUT`` data from the OECD
+   SDMX API.
 
 .. mario-details:: Key arguments
 
@@ -93,7 +95,10 @@ Inputs and options
 
    For a directory containing several years, point ``path`` to the specific ``Regular`` or ``Extended`` folder and also pass ``year=2022``. Use ``calc_all=False`` when you only need the original matrices and sets.
 
-   The browser sums the ``VA`` row for value added. GDP also includes ``TLS`` on intermediate and final uses; the final-use taxes must be read from the original CSV because MARIO’s ``V`` contains industry columns only. These ICIO files are in nominal million USD and do not include an emissions extension.
+   The browser sums the ``VA`` row for value added. GDP also includes
+   ``TLS`` on intermediate and final uses. Read final-use taxes from the
+   original CSV because MARIO’s ``V`` contains industry columns only. These
+   ICIO files contain economic accounts in nominal million USD.
 
    .. code:: python
 
@@ -178,11 +183,45 @@ Inputs and options
 
       db
 
-.. mario-details:: Environmental extensions
+Attach ICIO Scope 1 emissions
+-----------------------------
 
-   **Warning.** The OECD parser currently exposes the economic tables only.
+OECD publishes ICIO as economic tables. Its separate
+`Greenhouse Gas Footprints (GHGFP) 2025 dataset <https://data-explorer.oecd.org/?snb=5&tm=GHGFP>`__
+provides industry emissions. With ``extensions="ghg"``, MARIO downloads the
+selected year and adds the Scope 1 row ``"GHG AR5 GWP-100"`` to ``E`` in
+kt CO2e.
+This supplies an environmental extension for the parsed ICIO table.
 
-   ``ICIO``, national ``IOT``, and ``SUT`` tables are therefore **not** parsed as environmentally extended tables in MARIO at the moment.
+.. code-block:: python
+
+   import mario
+
+   db = mario.parse_oecd(
+       path="/path/to/2011-2015.zip",
+       year=2012,
+       price_basis="PYP",
+       extensions="ghg",
+   )
+   scope1 = db.E.loc["GHG AR5 GWP-100"]
+
+Use ``ghg_path="/path/to/oecd_ghg_scope_2025.csv"`` to read a saved OECD
+SDMX-CSV offline. Keep the CSV with your analysis to reproduce the same
+observations. For example, the OECD provides this
+`CSV for 2012 <https://sdmx.oecd.org/public/rest/data/OECD.STI.PIE,DSD_ICIO_GHG_SCOPE_2025@DF_ICIO_GHG_SCOPE_2025,1.0/all?startPeriod=2012&endPeriod=2012&dimensionAtObservation=AllDimensions&format=csvfile>`__.
+
+The extension covers **1995–2022** for tables whose region and industry
+codes match GHGFP. MARIO checks all industry coordinates and reports
+mismatches. CP and PYP for the same year use the same physical emissions.
+The `GHGFP 2025 notes <https://webfs-sti.oecd.org/files/STI-PIE/GHG/2025/GHGFP%202025%20edition%20supplementary%20notes.pdf>`__
+refer to the `OECD methodology <https://www.oecd.org/en/publications/measuring-greenhouse-gas-footprints-in-global-production-networks_fc426ab9-en.html>`__,
+which uses IPCC AR5 global warming potentials over 100 years. MARIO reads
+the published CO2-equivalent total. Direct household emissions are unavailable
+in this account and ``EY`` contains zeros. Inspect
+``db.info["oecd_icio"]["extensions"]["ghg"]`` for source, year, scope and GWP basis.
+
+For a comparison between two years, see
+:doc:`Structural decomposition analysis </user_guide/analysis/structural_decomposition>`.
 
 Continue with :doc:`Inspect and query a database </user_guide/inspection/basic_inspections>`
 or :doc:`Calculate matrices </user_guide/inspection/compute_matrices>`.

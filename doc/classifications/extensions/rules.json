@@ -81,6 +81,12 @@
     }
   ],
   "families": {
+    "OECD": [
+      [
+        "ghg",
+        "^GHG AR5 GWP-100$"
+      ]
+    ],
     "Asian Development Bank": [
       [
         "ghg",
@@ -299,8 +305,8 @@
       "note": "JRC FIGARO E3 direct emissions, energy and employment are loaded under CC BY 4.0. Standard Eurostat FIGARO emission footprints have separate source terms and are not direct industry accounts loaded by the standard parser."
     },
     "OECD": {
-      "status": "restricted",
-      "note": "OECD publishes ICIO-based CO2/GHG footprint indicators built on IEA emission statistics, not openly licensed direct emissions by industry."
+      "status": "not_provided",
+      "note": "Native ICIO releases contain economic accounts. MARIO can attach the separate public OECD GHGFP 2025 direct industry Scope 1 account to compatible ICIO tables."
     },
     "GTAP": {
       "status": "parser_only",

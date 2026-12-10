@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 import requests
 
-from mario.log_exc.exceptions import NotImplementable, WrongInput
+from mario.log_exc.exceptions import NotImplementable, WrongFormat, WrongInput
 from mario.parsers.entrypoints import parse_oecd
 from mario.parsers.oecd_sdmx import _read_sdmx_csv, build_oecd_sut_from_frames
 
@@ -348,7 +348,7 @@ def test_parse_oecd_national_total_iot(tmp_path):
     assert list(database.V.index) == ["IMP_OTHER", "TXS_INT_FNL", "LABR", "OTXS", "CFC", "NOPS"]
 
 
-def test_parse_oecd_rejects_environmental_extensions_for_now(tmp_path):
+def test_parse_oecd_national_iot_rejects_extensions(tmp_path):
     source = _write_oecd_total_iot_csv(tmp_path, country="CZE", year=2014)
 
     with pytest.raises(NotImplementable, match="economic tables only"):
@@ -358,6 +358,105 @@ def test_parse_oecd_rejects_environmental_extensions_for_now(tmp_path):
             add_extensions=True,
             calc_all=False,
         )
+    with pytest.raises(WrongInput, match="apply to dataset='ICIO'"):
+        parse_oecd(source, dataset="IOT", extensions="ghg")
+
+
+@pytest.fixture
+def oecd_ghg_pair(tmp_path):
+    path = _write_oecd_sample_csv(tmp_path, year=2011)
+    codes = {
+        "AAA_A01": "ROW_C24A", "AAA_C17_18": "ROW_C24B",
+        "BBB_A01": "CHN_C24A", "BBB_C17_18": "CHN_C24B",
+        "AAA_HFCE": "ROW_HFCE", "AAA_GFCF": "ROW_GFCF",
+        "BBB_HFCE": "CHN_HFCE", "BBB_GFCF": "CHN_GFCF",
+    }
+    table = pd.read_csv(path, index_col=0).rename(index=codes, columns=codes)
+    table.to_csv(path)
+    target = tmp_path / "ICIO_PYP_2012.csv"
+    table.to_csv(target)
+    ghg = pd.DataFrame({
+        "DATAFLOW": "OECD.STI.PIE:DSD_ICIO_GHG_SCOPE_2025@DF_ICIO_GHG_SCOPE_2025(1.0)",
+        "FREQ": "A",
+        "MEASURE": "SCOPE_GHG",
+        "EMISSIONS_ORIGIN_AREA": ["CHN", "WXD", "CHN", "WXD"],
+        "ACTIVITY": ["C242_2432", "C241_2431", "C241_2431", "C242_2432"],
+        "EMISSIONS_SCOPE": "S1",
+        "UNIT_MEASURE": "T_CO2E",
+        "TIME_PERIOD": 2011,
+        "UNIT_MULT": [3, 6, 0, 6],
+        "OBS_VALUE": [4, 1.25, 2500, 0],
+    })
+    return path, target, ghg
+
+
+def test_oecd_icio_ghg_aligns_csv_and_scenario(oecd_ghg_pair, tmp_path):
+    path, target, ghg = oecd_ghg_pair
+    csv_path = tmp_path / "scope.csv"
+    pd.concat([
+        ghg,
+        ghg.assign(TIME_PERIOD=2012, OBS_VALUE=ghg["OBS_VALUE"] * 2),
+        ghg.assign(EMISSIONS_SCOPE="S2", OBS_VALUE=999),
+    ]).to_csv(csv_path, index=False)
+
+    db = parse_oecd(path, extensions="ghg", ghg_path=csv_path)
+    account = "GHG AR5 GWP-100"
+    assert db.get_index("Satellite account") == [account]
+    assert db.units["Satellite account"].loc[account, "unit"] == "kt CO2e"
+    assert db.E.columns.equals(db.Z.columns)
+    assert db.E.loc[account].tolist() == [1250, 0, 2.5, 4]
+    assert list(db.EY.index) == [account]
+    assert (db.EY == 0).all().all()
+    ghg_metadata = db.info["oecd_icio"]["extensions"]["ghg"]
+    assert ghg_metadata["scope"] == "S1"
+    assert ghg_metadata["ipcc_report"] == "AR5"
+    assert ghg_metadata["time_horizon"] == 100
+
+    db.parse_scenario("parse_oecd", target, extensions="ghg", ghg_path=csv_path, new_scenario="pyp")
+    pd.testing.assert_frame_equal(db.query("E", scenarios="pyp"), db.E * 2)
+    provenance = db.info["scenario_metadata"]["pyp"]["extra"]["oecd_icio"]
+    assert provenance["price_basis"] == "PYP"
+    assert provenance["extensions"]["ghg"]["year"] == 2012
+
+
+def test_oecd_icio_ghg_fetches_the_resolved_year(oecd_ghg_pair, monkeypatch):
+    path, _, ghg = oecd_ghg_pair
+
+    def get(url, *, params, timeout, headers):
+        assert "DF_ICIO_GHG_SCOPE_2025" in url
+        assert params["startPeriod"] == params["endPeriod"] == 2011
+        assert params["format"] == "csvfile"
+        assert timeout == 22
+        response = requests.Response()
+        response.status_code = 200
+        response._content = ghg.to_csv(index=False).encode()
+        return response
+
+    monkeypatch.setattr("mario.parsers.oecd_ghg.requests.get", get)
+    db = parse_oecd(path, extensions="ghg", timeout=22)
+    assert db.E.iloc[0].tolist() == [1250, 0, 2.5, 4]
+
+
+@pytest.mark.parametrize(("invalid", "error", "message"), [
+    ("missing", WrongInput, "Missing GHGFP coordinates: 1"),
+    ("duplicate", WrongFormat, "Repeated OECD GHGFP"),
+    ("unit", WrongFormat, "observations, units or multipliers"),
+    ("dataflow", WrongFormat, "Expected OECD GHGFP 2025"),
+])
+def test_oecd_icio_ghg_rejects_incompatible_data(oecd_ghg_pair, tmp_path, invalid, error, message):
+    path, _, ghg = oecd_ghg_pair
+    if invalid == "missing":
+        ghg = ghg.iloc[:-1]
+    elif invalid == "duplicate":
+        ghg = pd.concat([ghg, ghg.iloc[:1]])
+    elif invalid == "unit":
+        ghg.loc[0, "UNIT_MEASURE"] = "K_CO2E"
+    else:
+        ghg["DATAFLOW"] = "an unrelated OECD series"
+    csv_path = tmp_path / "scope.csv"
+    ghg.to_csv(csv_path, index=False)
+    with pytest.raises(error, match=message):
+        parse_oecd(path, extensions="ghg", ghg_path=csv_path)
 
 
 def test_build_oecd_sut_from_frames_returns_balanced_split_native_blocks():

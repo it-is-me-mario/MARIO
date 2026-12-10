@@ -7,6 +7,8 @@ Calculate greenhouse gas emissions
 Start with a parsed database whose imported gas accounts match a built-in
 profile. The default basis is **AR6 / GWP100** where the profile provides those
 factors. Already characterized source totals keep their original basis.
+For ICIO with the :doc:`OECD GHGFP extension </notebooks/parsers/oecd/walkthrough_oecd>`,
+use the imported industry Scope 1 account ``"GHG AR5 GWP-100"`` directly.
 
 .. container:: mario-recipe
 

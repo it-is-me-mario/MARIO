@@ -8,6 +8,12 @@ GWPScalar = Union[int, float]
 GWPValue = Union[GWPScalar, Dict[int, Dict[str, GWPScalar]]]
 GWPMapping = Dict[str, GWPValue]
 
+
+def ghg_account_label(ipcc_report: str, time_horizon: int) -> str:
+    """Name a GHG account with a specified IPCC report and GWP horizon."""
+    return f"GHG {str(ipcc_report).strip().upper()} GWP-{int(time_horizon)}"
+
+
 GWPs = {
     'GHG': 1,
     'Carbon dioxide': 1,

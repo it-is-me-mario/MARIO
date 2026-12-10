@@ -143,7 +143,8 @@ Other MRIO and SRIO databases
       :database: oecd
       :logo: /_static/images/logos/oecd.png
 
-      OECD inter-country ICIO, national IOT and SUT tables.
+      OECD inter-country ICIO, national IOT and SUT tables. Optionally attach
+      OECD Scope 1 emissions to ICIO.
 
    .. mario-card:: :doc:`FIGARO <../../notebooks/parsers/figaro/walkthrough_figaro>`
       :kicker: mario.parse_figaro

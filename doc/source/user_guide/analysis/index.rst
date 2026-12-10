@@ -14,6 +14,7 @@ analysis; MARIO resolves their dependencies.
    ghg_characterization
    supply_chains
    structural_paths
+   structural_decomposition
    production_mix
    ../inspection/visualization
 
@@ -33,6 +34,8 @@ analysis; MARIO resolves their dependencies.
      - :doc:`Trade and supply-chain analysis <supply_chains>`
    * - Identify individual upstream paths
      - :doc:`Structural path analysis <structural_paths>`
+   * - Attribute changes in a footprint between two IOTs
+     - :doc:`Structural decomposition analysis <structural_decomposition>`
    * - Read regional production shares
      - :doc:`Inspect production mixes <production_mix>`
    * - Plot a matrix or a prepared result

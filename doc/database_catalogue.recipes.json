@@ -1049,6 +1049,22 @@
       "runnable": true
     },
     {
+      "id": "oecd--07",
+      "guide": "oecd",
+      "notebook": "source/notebooks/parsers/oecd/walkthrough_oecd.ipynb",
+      "parser": "parse_oecd",
+      "cell": 20,
+      "fingerprint": "8789f32df0b6fed3e20ea81666b219773a63defac6f0ea9f556e44c1f390c69a",
+      "parameters": {
+        "path": "/path/to/2011-2015.zip",
+        "year": 2012,
+        "price_basis": "PYP",
+        "extensions": "ghg",
+        "ghg_path": "/path/to/oecd_ghg_scope_2025_2012.csv"
+      },
+      "runnable": true
+    },
+    {
       "id": "statcan--01",
       "guide": "statcan",
       "notebook": "source/notebooks/parsers/statcan/walkthrough_statcan.ipynb",

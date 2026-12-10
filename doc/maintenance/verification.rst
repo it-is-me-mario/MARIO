@@ -107,6 +107,9 @@ Example verification
 
 * Execute changed minimal examples against packaged IOT/SUT fixtures where
   possible. Check outputs, units and axes, not just absence of exceptions.
+* For SDA, compare the non-mixed multipliers with the exploded accessors and
+  check that grouping footprint states, drivers and the price bridge after the
+  decomposition agrees with grouping demand before the decomposition.
 * Export separate-import models with reversed productive axes in flow and
   coefficient modes. After Excel, text and Parquet reloads, calculate prices
   and import coefficients to verify that import columns follow the economic
@@ -132,6 +135,15 @@ Example verification
   source. Exercise both members of a paired CP/PYP archive, historical tax
   rows and the projected CP layout. For R objects, check the year axis, the
   treatment of taxes in value added and any final-demand residual.
+  For the optional GHGFP account, compare all industry cells by region and
+  activity code after applying the source's unit multiplier. Use the same
+  GHGFP year for CP and PYP and check that missing observations fail
+  explicitly. Exercise both the SDMX and local CSV inputs where available.
+* For structural decomposition, compare all eight states and verify the
+  three contributions against an independent average of the six orders.
+  Sum the industry results by origin and reconcile the real change and the
+  current-price change with the price bridge. When comparing with an R
+  reference, match the production denominators as well as the input axes.
 * For locally supplied EXIOBASE MRSUT bundles, compare all four matrices' row
   and column labels, order and units with the supported layout. Verify imported
   cells against the source, including the supply transpose. Treat ``meta.json``

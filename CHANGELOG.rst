@@ -10,6 +10,12 @@ Unreleased
 
 * Add ``mario.model_setup()`` for research models maintained in their own
   repositories and ``mario.models.install()`` for catalogued releases and refs.
+* Add ``extensions="ghg"`` to the OECD ICIO parser. Attach direct industry
+  Scope 1 emissions from the public OECD SDMX API or a saved GHGFP 2025 CSV
+  as ``"GHG AR5 GWP-100"``.
+* Add ``mario.sda()`` for exact Shapley decomposition of IOT footprints and
+  multipliers. Select factors and the final-demand grouping, and optionally
+  supply the current-price target for a price bridge.
 
 v1.3.5
 ------

@@ -116,6 +116,7 @@ from mario.compute.types import (
     PlanningOverride,
 )
 from mario.ops import ras
+from mario.ops.sda import sda
 from mario.log_exc.logger import set_log_verbosity
 from mario.model._api_key import set_api_keys
 from mario.model.builders import (

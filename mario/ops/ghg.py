@@ -19,6 +19,7 @@ from mario.ops.extensions import SATELLITE, _invalidate_dependent_operators
 from mario.database_profiles.ghg import (
     GWPs, GHG_PROFILES, GWPScalar, GWPValue, GWPMapping,
     autodetect_profile as _autodetect_profile,
+    ghg_account_label,
 )
 
 
@@ -251,18 +252,6 @@ def _resolve_ghg_unit(db, labels: list[str], unit: Optional[str]) -> str:
     return source_unit
 
 
-def _default_ghg_label(ipcc_report: str, time_horizon: int, explicit_gwp: bool) -> str:
-    """Compose the default satellite-account label for the aggregated GHG row.
-
-    Built-in profiles resolve their GWPs from one IPCC report and time horizon,
-    so the label encodes both, e.g. ``"GHG AR6 GWP-100"``. Custom ``gwp=...``
-    mappings ignore those arguments, so the plain ``"GHG"`` label is used.
-    """
-    if explicit_gwp:
-        return "GHG"
-    return f"GHG {str(ipcc_report).strip().upper()} GWP-{int(time_horizon)}"
-
-
 def calc_ghg(
     db,
     profile: Optional[str] = None,
@@ -357,7 +346,7 @@ def calc_ghg(
         raise ValueError("gwp must map satellite account labels to finite numeric factors.")
 
     if label is None:
-        label = _default_ghg_label(ipcc_report, time_horizon, explicit_gwp)
+        label = "GHG" if explicit_gwp else ghg_account_label(ipcc_report, time_horizon)
 
     if label in target.get_index("Satellite account"):
         raise ValueError(

@@ -68,6 +68,7 @@ from mario.parsers.gtap import (
     parse_gtap_mrio_gdx,
 )
 from mario.parsers.istat import parse_istat_iot, parse_istat_sut
+from mario.parsers.oecd_ghg import OECD_GHG_UNIT, read_oecd_scope1
 from mario.parsers.oecd_icio import parse_oecd_icio
 from mario.parsers.oecd_iot import parse_oecd_iot_total
 from mario.parsers.oecd_sdmx import parse_oecd_sut_sdmx
@@ -1699,6 +1700,8 @@ def parse_oecd(
     *,
     dataset: str = "ICIO",
     price_basis: str | None = None,
+    extensions: str | None = None,
+    ghg_path: str | Path | None = None,
     year: int | None = None,
     country: str | None = None,
     timeout: int = 60,
@@ -1733,6 +1736,15 @@ def parse_oecd(
         Select the current-price or previous-year-price file in an ICIO distribution.
         Omit when the source identifies a single table. The selected basis is
         recorded in ``db.info["oecd_icio"]["price_basis"]`` on the returned Database.
+    extensions : {"ghg"}, optional
+        Attach the OECD Greenhouse Gas Footprints (GHGFP) 2025 industry
+        Scope 1 total as ``"GHG AR5 GWP-100"`` in ``E``. Available for ICIO
+        years 1995–2022 with matching country and industry coverage. Values
+        are in kt CO2e on the OECD's published characterization basis.
+    ghg_path : str or pathlib.Path, optional
+        Local OECD GHGFP SDMX-CSV containing the selected year's observations.
+        With ``extensions="ghg"`` and no local file, fetch the year from the
+        public OECD SDMX API.
     year : int, optional
         reference year to select when ``path`` points to a directory, or the
         SDMX year when ``dataset="SUT"``.
@@ -1740,11 +1752,9 @@ def parse_oecd(
         ISO3 country code used to disambiguate OECD national IOT files and
         required for ``dataset="SUT"``.
     timeout : int, optional
-        Request timeout in seconds for the OECD SDMX API used by
-        ``dataset="SUT"``.
+        Request timeout in seconds for OECD SDMX downloads.
     model : str, optional
-        public MARIO model class to instantiate. ``Database`` is the default
-        and the only supported value.
+        ``Database`` by default, or ``ModelState`` for scenario imports.
     name : str, optional
         dataset name stored in MARIO metadata. Defaults to the inferred OECD
         dataset label.
@@ -1753,21 +1763,30 @@ def parse_oecd(
 
     Notes
     -----
-    MARIO currently parses the economic OECD tables only. The OECD parser does
-    not yet attach environmental extensions, so the resulting databases should
-    not be interpreted as environmentally extended tables. See the
-    :doc:`OECD guide </notebooks/parsers/oecd/walkthrough_oecd>` for archive examples.
+    ICIO archives supply the economic tables. The optional GHGFP dataset
+    supplies direct industry emissions. Household emissions are unavailable
+    from this account, so ``EY`` uses zeros. The same year's Scope 1 vector
+    applies to CP and PYP tables. Source metadata is recorded under
+    ``db.info["oecd_icio"]["extensions"]["ghg"]``, or in ``metadata.extra``
+    for a ModelState. It records the dataflow, year, scope and GWP basis. See the
+    :doc:`OECD guide </notebooks/parsers/oecd/walkthrough_oecd>` for examples.
     """
     dataset_name = str(dataset).upper()
     add_extensions = kwargs.pop("add_extensions", None)
     if add_extensions is not None:
         raise NotImplementable(
-            "OECD tables are currently parsed as economic tables only. "
-            "Environmental extensions are not implemented yet."
+            "Use extensions='ghg' for OECD ICIO. "
+            "National OECD IOT and SUT are parsed as economic tables only."
         )
 
     if price_basis is not None and dataset_name != "ICIO":
         raise WrongInput("price_basis applies to the ICIO distribution.")
+    if extensions not in (None, "ghg"):
+        raise WrongInput("OECD extensions must be None or 'ghg'.")
+    if extensions is not None and dataset_name != "ICIO":
+        raise WrongInput("OECD GHGFP extensions apply to dataset='ICIO'.")
+    if ghg_path is not None and extensions is None:
+        raise WrongInput("ghg_path requires extensions='ghg'.")
 
     if dataset_name == "ICIO":
         validate_parse_request(table="IOT", model=model)
@@ -1800,6 +1819,20 @@ def parse_oecd(
     else:
         raise WrongInput("dataset should be one of ['ICIO', 'IOT', 'SUT'].")
 
+    notes = list(getattr(layout, "notes", ()))
+    ghg = None
+    if extensions == "ghg":
+        baseline = matrices["baseline"]
+        emissions, ghg = read_oecd_scope1(
+            baseline["E"].columns, year=layout.year, path=ghg_path, timeout=timeout,
+        )
+        emissions.index.name = baseline["E"].index.name
+        baseline["E"] = emissions
+        baseline["EY"].index = emissions.index
+        indeces["k"]["main"] = emissions.index.tolist()
+        units[_MASTER_INDEX["k"]] = pd.DataFrame({"unit": [OECD_GHG_UNIT]}, index=emissions.index)
+        notes.append(f"OECD GHGFP 2025 industry Scope 1 emissions for {layout.year} in {OECD_GHG_UNIT}.")
+
     result = models[model](
         name=name or layout.dataset_name,
         table=table_kind,
@@ -1807,12 +1840,14 @@ def parse_oecd(
         year=layout.year,
         price=layout.price,
         init_by_parsers={"matrices": matrices, "_indeces": indeces, "units": units},
-        notes=list(getattr(layout, "notes", ())),
+        notes=notes,
         calc_all=calc_all,
         **kwargs,
     )
     if dataset_name == "ICIO":
         provenance = {"price_basis": layout.price_basis, "release": layout.release}
+        if ghg is not None:
+            provenance["extensions"] = {"ghg": ghg}
         if model == "ModelState":
             result.metadata.extra["oecd_icio"] = provenance
         else:

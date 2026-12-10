@@ -4,6 +4,8 @@ Calculations
 These methods compute matrices, indicators and standalone IOT/SUT formula outputs.
 For normal database workflows, prefer the database compute API because it
 understands scenarios, table format and already materialized matrices.
+Use :doc:`mario.sda(...) <../api_document/mario.sda>` to decompose the change
+in an indicator footprint or multiplier across two IOT states.
 
 For a compact spreadsheet overview of the nomenclature and worked matrix
 calculations on the MARIO test ``IOT``, ``SUT_IT`` and ``SUT_PT`` examples,
@@ -89,6 +91,7 @@ Database Compute API
   ../api_document/mario.Database.calc_trades_content
   ../api_document/mario.Database.calc_trades_content_breakdown
   ../api_document/mario.Database.calc_spa
+  ../api_document/mario.sda
   ../api_document/mario.Database.calc_embodied_imports
   ../api_document/mario.Database.calc_embodied_exports
   ../api_document/mario.Database.calc_embodied_net_imports

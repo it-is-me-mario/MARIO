@@ -23,7 +23,7 @@ import traceback
 DOC = Path(__file__).resolve().parents[1]
 RECIPES = DOC / "database_catalogue.recipes.json"
 CATALOGUE = DOC / "source/_static/data/database_profiles.json"
-PATH_OPTIONS = {"path", "co2_path", "labels_path", "add_extensions", "indeces"}
+PATH_OPTIONS = {"path", "co2_path", "ghg_path", "labels_path", "add_extensions", "indeces"}
 FLOW_BLOCKS = {"Z", "U", "S", "Y", "Ya", "Yc", "V", "Va", "Vc", "E", "Ea", "Ec", "EY", "VY"}
 NATIVE_BLOCKS = FLOW_BLOCKS | {name.lower() for name in FLOW_BLOCKS}
 SET_SHEETS = {
