@@ -17,8 +17,10 @@ from mario.log_exc.logger import log_time
 from mario.model.conventions import _MASTER_INDEX
 from mario.parsers.oecd_rdata import is_flow_file, read_oecd_rdata
 from mario.parsers.specs import (
+    OECD_ICIO_COMPOUND_REGIONS,
     OECD_ICIO_FACTOR_UNIT,
     OECD_ICIO_FINAL_DEMAND_CODES,
+    OECD_ICIO_GHGFP_2025_ROW_REGIONS,
     OECD_ICIO_SATELLITE_PLACEHOLDER,
     OECD_ICIO_SATELLITE_UNIT,
     OECD_ICIO_PYP_URL,
@@ -43,10 +45,6 @@ _ICIO_REGION_AGGREGATES = {
     "MX1": "MEX",
     "MX2": "MEX",
 }
-_ICIO_COMPOUND_REGIONS = {
-    "A2_X", "A7_X", "A9_X", "E_O", "F4_X", "F6_X",
-    "O_O", "S2_X", "S3_X", "S4_X", "S7_X", "S8_X",
-}
 
 
 @dataclass(frozen=True)
@@ -62,6 +60,7 @@ class OECDICIOLayout:
     paired_release: bool = False
     rdata: bool = False
     notes: tuple[str, ...] = ()
+    ghgfp_row_regions: tuple[str, ...] = ()
 
     @property
     def dataset_name(self) -> str:
@@ -227,7 +226,7 @@ def _split_regional_code(code: str) -> tuple[str, str]:
         raise WrongFormat(f"Expected an OECD code with a region and an item, got {code!r}.")
     suffix, _, remainder = item.partition("_")
     compound_region = f"{region}_{suffix}"
-    if remainder and compound_region in _ICIO_COMPOUND_REGIONS:
+    if remainder and compound_region in OECD_ICIO_COMPOUND_REGIONS:
         return compound_region, remainder
     return region, item
 
@@ -246,7 +245,7 @@ def _country_first_labels(frame: pd.DataFrame) -> pd.DataFrame:
             return code
         prefix, _, group = item.rpartition("_")
         compound_region = f"{group}_{region}"
-        if prefix and compound_region in _ICIO_COMPOUND_REGIONS:
+        if prefix and compound_region in OECD_ICIO_COMPOUND_REGIONS:
             return f"{compound_region}_{prefix}"
         return f"{region}_{item}"
 
@@ -255,42 +254,47 @@ def _country_first_labels(frame: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
-def _remap_oecd_icio_code(code: str) -> str:
-    """Collapse OECD split-country labels onto their aggregate region code."""
+def _remap_region(code: str, region_map: dict[str, str]) -> str:
+    """Replace the region prefix of a regional label."""
     if "_" not in code:
         return code
     region, item = _split_regional_code(code)
-    return f"{_ICIO_REGION_AGGREGATES.get(region, region)}_{item}"
+    return f"{region_map.get(region, region)}_{item}"
 
 
-def _aggregate_oecd_icio_split_regions(
-    frame: pd.DataFrame,
-    layout: OECDICIOLayout,
-) -> tuple[pd.DataFrame, OECDICIOLayout]:
-    """Aggregate OECD split-country ICIO labels such as CN1/CN2 and MX1/MX2."""
-    remapped_index = [_remap_oecd_icio_code(label) for label in frame.index]
-    remapped_columns = [_remap_oecd_icio_code(label) for label in frame.columns]
-
+def _aggregate_regions(
+    frame: pd.DataFrame, region_map: dict[str, str],
+) -> tuple[pd.DataFrame, list[str]]:
+    remapped_index = [_remap_region(label, region_map) for label in frame.index]
+    remapped_columns = [_remap_region(label, region_map) for label in frame.columns]
     changed_regions = sorted(
         {
             _split_regional_code(original)[0]
-            for original, remapped in zip(frame.index.tolist(), remapped_index)
-            if original != remapped and "_" in original
+            for original, remapped in zip(frame.index, remapped_index)
+            if original != remapped
         }
         | {
             _split_regional_code(original)[0]
-            for original, remapped in zip(frame.columns.tolist(), remapped_columns)
-            if original != remapped and "_" in original
+            for original, remapped in zip(frame.columns, remapped_columns)
+            if original != remapped
         }
     )
     if not changed_regions:
-        return frame, layout
+        return frame, changed_regions
 
     aggregated = frame.copy()
     aggregated.index = pd.Index(remapped_index)
     aggregated.columns = pd.Index(remapped_columns)
     aggregated = aggregated.groupby(level=0, sort=False).sum()
     aggregated = aggregated.T.groupby(level=0, sort=False).sum().T
+    return aggregated, changed_regions
+
+
+def _aggregate_oecd_icio_split_regions(frame, layout):
+    """Aggregate OECD split-country labels such as CN1/CN2 and MX1/MX2."""
+    aggregated, changed_regions = _aggregate_regions(frame, _ICIO_REGION_AGGREGATES)
+    if not changed_regions:
+        return frame, layout
 
     notes = list(layout.notes)
     notes.append(
@@ -332,6 +336,7 @@ def parse_oecd_icio(
     *,
     year: int | None = None,
     price_basis: str | None = None,
+    aggregate_ghgfp_regions: bool = False,
 ) -> tuple[dict[str, dict[str, pd.DataFrame]], dict[str, dict[str, list[str]]], dict[str, pd.DataFrame], OECDICIOLayout]:
     """Parse one OECD ICIO CSV file into canonical MARIO IOT blocks."""
     layout = detect_oecd_icio_layout(path, year=year, price_basis=price_basis)
@@ -375,6 +380,24 @@ def parse_oecd_icio(
         raise WrongFormat(
             "OECD ICIO sector rows and sector columns do not describe the same regional-sector axis."
         )
+
+    if aggregate_ghgfp_regions:
+        regions = {_split_regional_code(code)[0] for code in sector_rows}
+        ghgfp_row_regions = tuple(sorted(regions & OECD_ICIO_GHGFP_2025_ROW_REGIONS))
+        if ghgfp_row_regions:
+            if "ROW" not in regions:
+                raise WrongInput("Aggregating ICIO to the GHGFP 2025 geography requires an existing ROW region.")
+            region_map = dict.fromkeys(ghgfp_row_regions, "ROW")
+            frame, _ = _aggregate_regions(frame, region_map)
+            sector_rows = list(dict.fromkeys(_remap_region(code, region_map) for code in sector_rows))
+            final_demand_columns = list(dict.fromkeys(
+                _remap_region(code, region_map) for code in final_demand_columns
+            ))
+            factor_rows = list(dict.fromkeys(_remap_region(code, region_map) for code in factor_rows))
+            note = f"OECD ICIO regions folded into ROW for GHGFP 2025: {', '.join(ghgfp_row_regions)}."
+            layout = replace(
+                layout, notes=(*layout.notes, note), ghgfp_row_regions=ghgfp_row_regions,
+            )
 
     # Align rows and columns on one shared sector ordering so downstream
     # computations see a square Z block with a deterministic axis order.

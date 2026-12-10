@@ -7,6 +7,7 @@ import hashlib
 import inspect
 import json
 import logging
+import warnings
 from pathlib import Path
 
 from mario.api import Database
@@ -1702,6 +1703,7 @@ def parse_oecd(
     price_basis: str | None = None,
     extensions: str | None = None,
     ghg_path: str | Path | None = None,
+    ghg_region_alignment: str | None = None,
     year: int | None = None,
     country: str | None = None,
     timeout: int = 60,
@@ -1746,6 +1748,12 @@ def parse_oecd(
         Local OECD GHGFP SDMX-CSV containing the selected year's observations.
         With ``extensions="ghg"`` and no local file, fetch the year from the
         public OECD SDMX API.
+    ghg_region_alignment : {"strict", "aggregate_row"}, optional
+        With ``extensions="ghg"``, the default ``"aggregate_row"`` combines the
+        additional ICIO 2026 regions with the economic ``ROW`` before attaching
+        the GHGFP 2025 account at its published geographic resolution. MARIO
+        warns when this changes the economic axes. Choose ``"strict"`` to
+        require matching regions and industries on input.
     year : int, optional
         reference year to select when ``path`` points to a directory, or the
         SDMX year when ``dataset="SUT"``.
@@ -1769,7 +1777,8 @@ def parse_oecd(
     from this account, so ``EY`` uses zeros. The same year's Scope 1 vector
     applies to CP and PYP tables. Source metadata is recorded under
     ``db.info["oecd_icio"]["extensions"]["ghg"]``, or in ``metadata.extra``
-    for a ModelState. It records the dataflow, year, scope and GWP basis. See the
+    for a ModelState. It records the dataflow, year, scope, GWP basis and the
+    ICIO regions aggregated into ROW, if any. See the
     :doc:`OECD guide </notebooks/parsers/oecd/walkthrough_oecd>` for examples.
     """
     dataset_name = str(dataset).upper()
@@ -1788,6 +1797,10 @@ def parse_oecd(
         raise WrongInput("OECD GHGFP extensions apply to dataset='ICIO'.")
     if ghg_path is not None and extensions is None:
         raise WrongInput("ghg_path requires extensions='ghg'.")
+    if ghg_region_alignment not in (None, "strict", "aggregate_row"):
+        raise WrongInput("OECD ghg_region_alignment must be 'strict' or 'aggregate_row'.")
+    if ghg_region_alignment is not None and extensions != "ghg":
+        raise WrongInput("ghg_region_alignment requires extensions='ghg'.")
 
     if dataset_name == "ICIO":
         validate_parse_request(table="IOT", model=model)
@@ -1795,6 +1808,7 @@ def parse_oecd(
             raise WrongInput("path is required for OECD dataset='ICIO'.")
         matrices, indeces, units, layout = parse_oecd_icio(
             path=path, year=year, price_basis=price_basis,
+            aggregate_ghgfp_regions=extensions == "ghg" and ghg_region_alignment != "strict",
         )
         table_kind = "IOT"
     elif dataset_name == "IOT":
@@ -1827,6 +1841,8 @@ def parse_oecd(
         emissions, ghg = read_oecd_scope1(
             baseline["E"].columns, year=layout.year, path=ghg_path, timeout=timeout,
         )
+        ghg["region_alignment"] = ghg_region_alignment or "aggregate_row"
+        ghg["row_aggregated_regions"] = list(layout.ghgfp_row_regions)
         emissions.index.name = baseline["E"].index.name
         baseline["E"] = emissions
         baseline["EY"].index = emissions.index
@@ -1853,6 +1869,16 @@ def parse_oecd(
             result.metadata.extra["oecd_icio"] = provenance
         else:
             result.info["oecd_icio"] = provenance
+        if layout.ghgfp_row_regions:
+            regions = len(indeces["r"]["main"])
+            aggregated = len(layout.ghgfp_row_regions)
+            warnings.warn(
+                "OECD ICIO aggregated regions into ROW on the industry and "
+                f"final-demand axes ({regions + aggregated} to {regions} regions) to attach "
+                "the published GHGFP 2025 Scope 1 account.",
+                UserWarning,
+                stacklevel=3,
+            )
     return result
 
 

@@ -9,7 +9,7 @@ import requests
 
 from mario.database_profiles.ghg import ghg_account_label
 from mario.log_exc.exceptions import WrongFormat, WrongInput
-from mario.parsers.specs import OECD_SDMX_BASE_URL
+from mario.parsers.specs import OECD_ICIO_GHGFP_2025_ROW_REGIONS, OECD_SDMX_BASE_URL
 
 
 _IPCC_REPORT = "AR5"
@@ -86,10 +86,18 @@ def read_oecd_scope1(sector_axis, *, year, path=None, timeout=60):
     missing = expected.difference(observations.index)
     extra = observations.index.difference(expected)
     if len(missing) or len(extra):
+        regions = expected.get_level_values(0)
+        additional = expected[regions.isin(OECD_ICIO_GHGFP_2025_ROW_REGIONS)]
+        hint = ""
+        if not len(extra) and "ROW" in regions and set(missing) == set(additional):
+            hint = (
+                " Use an ICIO table with matching geography or set ghg_region_alignment='aggregate_row' "
+                "to aggregate the additional ICIO regions into ROW before attaching GHGFP 2025."
+            )
         raise WrongInput(
             f"OECD GHGFP and ICIO industry axes differ for {year}. "
             f"Missing GHGFP coordinates: {len(missing)} {missing.tolist()[:5]}. "
-            f"Unmatched GHGFP coordinates: {len(extra)} {extra.tolist()[:5]}."
+            f"Unmatched GHGFP coordinates: {len(extra)} {extra.tolist()[:5]}.{hint}"
         )
     aligned = observations.reindex(expected)
     values = pd.to_numeric(aligned["OBS_VALUE"], errors="coerce").to_numpy(float)

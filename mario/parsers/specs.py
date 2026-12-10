@@ -175,6 +175,11 @@ OECD_ICIO_PYP_URL = (
     "https://www.oecd.org/en/data/datasets/global-value-chain-data-across-trade-multinationals-and-services.html"
 )
 OECD_ICIO_FINAL_DEMAND_CODES = ("HFCE", "NPISH", "GGFC", "GFCF", "INVNT", "DPABR", "DIRP")
+OECD_ICIO_COMPOUND_REGIONS = frozenset({
+    "A2_X", "A7_X", "A9_X", "E_O", "F4_X", "F6_X",
+    "O_O", "S2_X", "S3_X", "S4_X", "S7_X", "S8_X",
+})
+OECD_ICIO_GHGFP_2025_ROW_REGIONS = OECD_ICIO_COMPOUND_REGIONS | {"KEN", "MUS", "ZMB"}
 OECD_ICIO_FACTOR_UNIT = "million USD"
 OECD_ICIO_SATELLITE_UNIT = "None"
 OECD_ICIO_SATELLITE_PLACEHOLDER = "-"

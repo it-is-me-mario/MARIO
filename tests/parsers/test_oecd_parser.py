@@ -465,6 +465,52 @@ def test_oecd_icio_ghg_fetches_the_resolved_year(oecd_ghg_pair, monkeypatch):
     assert db.E.iloc[0].tolist() == [1250, 0, 2.5, 4]
 
 
+def test_oecd_icio_ghg_aggregates_economic_axes_before_attaching_published_row(oecd_ghg_pair):
+    source, _, ghg = oecd_ghg_pair
+    csv_path = source.with_name("scope.csv")
+    ghg.to_csv(csv_path, index=False)
+    original = pd.read_csv(source, index_col=0)
+    additional_industries = ["A2_X_C24A", "A2_X_C24B"]
+    extended = original.reindex(
+        index=[*original.index, *additional_industries],
+        columns=[*original.columns, *additional_industries, "A2_X_HFCE", "A2_X_GFCF"],
+        fill_value=0.0,
+    )
+    extended.loc["A2_X_C24A", "CHN_C24A"] = 11
+    extended.loc["CHN_C24A", "A2_X_C24A"] = 12
+    extended.loc["A2_X_C24A", "A2_X_HFCE"] = 13
+    extended.loc["CHN_C24A", "A2_X_HFCE"] = 14
+    extended.loc["VA", "A2_X_C24A"] = 15
+    extended.to_csv(source)
+
+    with pytest.raises(WrongInput, match="Missing GHGFP coordinates: 2.*aggregate_row"):
+        parse_oecd(source, extensions="ghg", ghg_path=csv_path, ghg_region_alignment="strict")
+
+    options = dict(extensions="ghg", ghg_path=csv_path)
+    with pytest.warns(UserWarning, match=r"OECD ICIO aggregated regions into ROW.*\(3 to 2 regions\)"):
+        db = parse_oecd(source, **options)
+    rest = ("ROW", "Sector", "C24A")
+    china = ("CHN", "Sector", "C24A")
+    households = ("ROW", "Consumption category", "HFCE")
+    assert db.get_index("Region") == ["ROW", "CHN"]
+    assert db.Z.loc[rest, china] == original.loc["ROW_C24A", "CHN_C24A"] + 11
+    assert db.Z.loc[china, rest] == original.loc["CHN_C24A", "ROW_C24A"] + 12
+    assert db.Y.loc[rest, households] == original.loc["ROW_C24A", "ROW_HFCE"] + 13
+    assert db.Y.loc[china, households] == original.loc["CHN_C24A", "ROW_HFCE"] + 14
+    assert db.V.loc["VA", rest] == original.loc["VA", "ROW_C24A"] + 15
+    assert db.E.iloc[0].tolist() == [1250, 0, 2.5, 4]
+    metadata = db.info["oecd_icio"]["extensions"]["ghg"]
+    assert metadata["region_alignment"] == "aggregate_row"
+    assert metadata["row_aggregated_regions"] == ["A2_X"]
+
+    with pytest.warns(UserWarning, match="OECD ICIO aggregated regions into ROW"):
+        state = parse_oecd(source, model="ModelState", ghg_region_alignment="aggregate_row", **options)
+    assert state.metadata.extra["oecd_icio"]["extensions"]["ghg"] == metadata
+    ghg.iloc[1:].to_csv(csv_path, index=False)
+    with pytest.raises(WrongInput, match="Missing GHGFP coordinates: 1"):
+        parse_oecd(source, **options)
+
+
 @pytest.mark.parametrize(("invalid", "error", "message"), [
     ("missing", WrongInput, "Missing GHGFP coordinates: 1"),
     ("duplicate", WrongFormat, "Repeated OECD GHGFP"),

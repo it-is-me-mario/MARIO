@@ -142,6 +142,9 @@ Example verification
   activity code after applying the source's unit multiplier. Use the same
   GHGFP year for CP and PYP and check that missing observations fail
   explicitly. Exercise both the SDMX and local CSV inputs where available.
+  When using the optional GHGFP region alignment, check that the economic
+  industry and final-demand totals are conserved when grouping to ROW and
+  that the attached emissions still match the published account.
 * For structural decomposition, compare all eight states and verify the
   three contributions against an independent average of the six orders.
   Sum the industry results by origin and reconcile the real change and the

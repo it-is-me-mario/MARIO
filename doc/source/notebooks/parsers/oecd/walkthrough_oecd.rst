@@ -225,6 +225,15 @@ the published CO2-equivalent total. Direct household emissions are unavailable
 in this account and ``EY`` contains zeros. Inspect
 ``db.info["oecd_icio"]["extensions"]["ghg"]`` for source, year, scope and GWP basis.
 
+For the annual 2026 ICIO Regular and Extended tables, ``extensions="ghg"``
+aligns the economic tables to the GHGFP 2025 geography. MARIO aggregates the
+twelve additional regional groups, Kenya, Mauritius and Zambia into the
+economic ``ROW`` across producing industries and final demand. It then
+attaches the published GHGFP emissions and issues a warning describing the
+change in geography. The GHG metadata lists the regions combined into ROW
+in ``row_aggregated_regions``. To require matching geography on input, use
+``ghg_region_alignment="strict"``.
+
 For a comparison between two years, see
 :doc:`Structural decomposition analysis </user_guide/analysis/structural_decomposition>`.
 
