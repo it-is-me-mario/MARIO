@@ -75,7 +75,7 @@ setup(
         "h5py",
         "scipy",
         # CVXLab 1.1 shares the pandas 2.3 line and supports Python 3.14.
-        "cvxlab>=1.1,<1.2",
+        "cvxlab>=1.1",
         "IPython >= 8.27.0",
         "pymrio",
         "pyyaml",
@@ -93,7 +93,7 @@ setup(
             "scipy",
             "h5py",
             "pyxlsb",
-            "cvxlab>=1.1,<1.2",
+            "cvxlab>=1.1",
         ],
         "parquet": [
             "pyarrow>=17",
@@ -107,7 +107,7 @@ setup(
             "h5py",
             "pyarrow>=17",
             "pyxlsb",
-            "cvxlab>=1.1,<1.2",
+            "cvxlab>=1.1",
         ],
         "all": [
             "pytest",
@@ -116,7 +116,7 @@ setup(
             "h5py",
             "pyarrow>=17",
             "pyxlsb",
-            "cvxlab>=1.1,<1.2",
+            "cvxlab>=1.1",
         ],
     },
     # classifiers=[

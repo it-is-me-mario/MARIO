@@ -4710,8 +4710,8 @@ class Database(CoreModel):
 
         Notes
         -----
-        Uses CVXLab 1.1, included in MARIO's runtime dependencies.
-        CVXLab generates the
+        Requires ``cvxlab>=1.1`` without an upper version bound, included
+        in MARIO's runtime dependencies. CVXLab generates the
         workbook structures. Existing set members and attributes are kept,
         new mapped members are appended, and mapped matrix cells are
         updated by their coordinates. Other input tables and workbook

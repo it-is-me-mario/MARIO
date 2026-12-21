@@ -51,4 +51,8 @@ def test_cvxlab_11_and_python_314_share_a_dependency_solution():
         if requirement.name in compatible:
             found.add(requirement.name)
             assert compatible[requirement.name] in requirement.specifier, value
+        if requirement.name == "cvxlab":
+            # Keep the minimum API version without pinning a release or series.
+            assert all(spec.operator not in {"==", "===", "~=", "<", "<="}
+                       for spec in requirement.specifier), value
     assert found == set(compatible)

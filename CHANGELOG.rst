@@ -10,7 +10,8 @@ Unreleased
 
 * Support CVXLab 1.1 in the same environment as MARIO, using its compatible
   pandas 2.3 dependency and updating NumPy to a Python 3.14-compatible range.
-  Extend the supported Python range to 3.11–3.14.
+  Extend the supported Python range to 3.11–3.14. Require ``cvxlab>=1.1``
+  without pinning a release or imposing an upper version bound.
 
 v1.3.6
 ------

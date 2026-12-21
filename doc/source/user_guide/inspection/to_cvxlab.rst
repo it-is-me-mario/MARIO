@@ -8,8 +8,9 @@ Prepare CVXLab inputs
 
    :download:`Download notebook <to_cvxlab.ipynb>`
 
-CVXLab 1.1 is included in the development version's dependencies and runs in
-the same Python 3.11–3.14 environment as MARIO. MARIO 1.3.6 from PyPI still
+The development version includes ``cvxlab>=1.1`` with no upper version bound.
+CVXLab 1.1 is tested in the same Python 3.11–3.14 environment as MARIO.
+MARIO 1.3.6 from PyPI still
 requires CVXLab 1.0.1b1. See :doc:`installation </get_started/index>` before
 upgrading an existing environment.
 

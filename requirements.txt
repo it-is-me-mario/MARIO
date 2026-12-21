@@ -15,4 +15,4 @@ h5py
 pyarrow>=17
 pyxlsb
 pymrio
-cvxlab>=1.1,<1.2
+cvxlab>=1.1

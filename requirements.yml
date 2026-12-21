@@ -31,4 +31,4 @@ dependencies:
   - pip
   - pip:
       - pymrio
-      - cvxlab>=1.1,<1.2
+      - cvxlab>=1.1
