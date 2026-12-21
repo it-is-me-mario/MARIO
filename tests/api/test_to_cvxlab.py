@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from pathlib import Path
+import shutil
 import sqlite3
 
 import numpy as np
@@ -270,6 +271,47 @@ def test_cvxlab_loads_the_generated_workbooks(tmp_path, source, monkeypatch):
     assert len(actual) == source.IMP_a.size
     np.testing.assert_allclose(np.sort(actual["values"].to_numpy(dtype=float)),
                                np.sort(source.IMP_a.to_numpy().ravel()))
+
+
+def test_cvxlab_11_solves_using_exported_imports(tmp_path, source, monkeypatch):
+    """Use CVXLab's public lifecycle, including a solve tied to MARIO data."""
+    import cvxlab
+
+    settings = tmp_path / "settings.xlsx"
+    mapping = make_settings(settings, extra=False)
+    problem = pd.DataFrame([{
+        "objective": "Minimize(sum(decision))",
+        "expressions": "decision == sum(parameter_IMP_a)",
+        "description": "Recover total imported intermediate use",
+    }])
+    with pd.ExcelWriter(settings, engine="openpyxl", mode="a", if_sheet_exists="replace") as writer:
+        problem.to_excel(writer, sheet_name="problem", index=False)
+    report = source.to_cvxlab(model_settings=settings, path=tmp_path / "export", mapping=mapping)
+
+    def reject_prompt(*args, **kwargs):
+        pytest.fail("CVXLab loading requested interactive confirmation")
+
+    monkeypatch.setattr("builtins.input", reject_prompt)
+    receiver = tmp_path / "receiver"
+    receiver.mkdir()
+    shutil.copy2(report["path"] / "model_settings.xlsx", receiver / "model_settings.xlsx")
+    model = cvxlab.Model(
+        main_dir_path=str(tmp_path), model_dir_name="receiver",
+        model_settings_from="xlsx", use_existing_data=False,
+        input_data_files_type="xlsx",
+    )
+    shutil.copy2(report["sets_file"], receiver / "sets.xlsx")
+    model.initialize_model_environment()
+    shutil.copy2(report["input_files"][0], receiver / "input_data" / "input_data.xlsx")
+    model.refresh_database_and_initialize_problem(force_overwrite=True)
+    model.run_model(solver="CLARABEL", verbose=False)
+    assert model.is_problem_solved
+    model.load_results_to_database(force_overwrite=True)
+    with sqlite3.connect(model.paths.sqlite_database) as connection:
+        result = pd.read_sql_query('SELECT * FROM "OUTPUT"', connection)
+    np.testing.assert_allclose(
+        result["values"].sum(), source.IMP_a.to_numpy().sum(), rtol=1e-8,
+    )
 
 
 def test_bare_set_mapping_to_both_directions(tmp_path, source):

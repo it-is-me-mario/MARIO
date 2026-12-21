@@ -273,7 +273,7 @@ def test_selected_satellites_regenerate_the_actual_tutorial_model(source, monkey
     """Parse -> reconcile -> aggregate -> reexport -> load the tutorial's SQL."""
     pytest.importorskip("cvxlab")
     from openpyxl import load_workbook
-    from mario.ops.cvxlab_bridge import _build_cvxlab_model
+    from mario.ops.cvxlab_bridge import _build_cvxlab_model, _call_model_method
 
     _cache(source)
     db = mario.parse_istat(source, year=2020, table="SUT", extensions="all", import_representation="separate")
@@ -341,13 +341,15 @@ def test_selected_satellites_regenerate_the_actual_tutorial_model(source, monkey
     shutil.copy2(settings, validation / "model_settings.xlsx")
     model = _build_cvxlab_model(main_dir_path=source, model_dir_name="validation", input_data_files_type="xlsx", import_custom=False)
     shutil.copy2(report["sets_file"], validation / "sets.xlsx")
+    model.initialize_model_environment()
     shutil.copytree(target / "input_data", validation / "input_data", dirs_exist_ok=True)
-    model.load_model_coordinates()
-    model.core.database.create_blank_sqlite_database()
-    model.core.database.load_sets_to_sqlite_database()
-    model.core.database.generate_blank_sqlite_data_tables()
-    model.core.database.sets_data_to_sql_data_tables()
-    model.load_exogenous_data_to_sqlite_database(force_overwrite=True)
+    # This fixture checks the receiver's inputs, not its later analysis phases.
+    # Hybrid coefficient tables are produced by CVXLab's data-processing phase.
+    _call_model_method(
+        model, "load_exogenous_data_to_sqlite_database",
+        "_load_exogenous_data_to_sqlite_database",
+        force_overwrite=True, table_key_list=list(values),
+    )
     with sqlite3.connect(model.paths.sqlite_database) as connection:
         for table, expected in values.items():
             actual = pd.read_sql_query(f'SELECT * FROM "{table}"', connection)

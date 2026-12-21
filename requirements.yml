@@ -2,9 +2,9 @@ name: mario
 channels:
   - conda-forge
 dependencies:
-  - python>=3.11,<3.14
-  - numpy==2.1.1
-  - pandas==3.0.2
+  - python>=3.11,<3.15
+  - numpy>=2.3.3,<3
+  - pandas>=2.3.3,<3
   - plotly
   - tabulate
   - openpyxl==3.1.5
@@ -31,4 +31,4 @@ dependencies:
   - pip
   - pip:
       - pymrio
-      - cvxlab>=1.0.0b1
+      - cvxlab>=1.1,<1.2

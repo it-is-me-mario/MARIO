@@ -49,9 +49,10 @@ Installation
 
 The package name on PyPI is ``mariopy``, while the import name is ``mario``.
 
-MARIO requires **Python 3.11, 3.12 or 3.13** (``>=3.11,<3.14``).
-Python 3.14 and later are not supported because the pinned NumPy version
-(``numpy==2.1.1``) supports Python only up to 3.13.
+MARIO supports **Python 3.11–3.14** (``>=3.11,<3.15``).
+The development version uses CVXLab 1.1 and pandas 2.3 so both packages can
+run in the same environment. Published MARIO 1.3.6 still requires
+Python 3.11–3.13 and CVXLab 1.0.1b1; install from source below to try the update.
 
 Create a clean environment with an explicit supported Python version:
 
