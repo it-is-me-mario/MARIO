@@ -1,5 +1,5 @@
-numpy==2.1.1
-pandas==3.0.2
+numpy>=2.3.3,<3
+pandas>=2.3.3,<3
 plotly
 nbformat>=5.10.4
 tabulate
@@ -15,4 +15,4 @@ h5py
 pyarrow>=17
 pyxlsb
 pymrio
-cvxlab>=1.0.0b1
+cvxlab>=1.1

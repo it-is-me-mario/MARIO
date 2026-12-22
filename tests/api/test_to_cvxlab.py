@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from pathlib import Path
+import shutil
 import sqlite3
 
 import numpy as np
@@ -270,6 +271,47 @@ def test_cvxlab_loads_the_generated_workbooks(tmp_path, source, monkeypatch):
     assert len(actual) == source.IMP_a.size
     np.testing.assert_allclose(np.sort(actual["values"].to_numpy(dtype=float)),
                                np.sort(source.IMP_a.to_numpy().ravel()))
+
+
+def test_cvxlab_11_solves_using_exported_imports(tmp_path, source, monkeypatch):
+    """Use CVXLab's public lifecycle, including a solve tied to MARIO data."""
+    import cvxlab
+
+    settings = tmp_path / "settings.xlsx"
+    mapping = make_settings(settings, extra=False)
+    problem = pd.DataFrame([{
+        "objective": "Minimize(sum(decision))",
+        "expressions": "decision == sum(parameter_IMP_a)",
+        "description": "Recover total imported intermediate use",
+    }])
+    with pd.ExcelWriter(settings, engine="openpyxl", mode="a", if_sheet_exists="replace") as writer:
+        problem.to_excel(writer, sheet_name="problem", index=False)
+    report = source.to_cvxlab(model_settings=settings, path=tmp_path / "export", mapping=mapping)
+
+    def reject_prompt(*args, **kwargs):
+        pytest.fail("CVXLab loading requested interactive confirmation")
+
+    monkeypatch.setattr("builtins.input", reject_prompt)
+    receiver = tmp_path / "receiver"
+    receiver.mkdir()
+    shutil.copy2(report["path"] / "model_settings.xlsx", receiver / "model_settings.xlsx")
+    model = cvxlab.Model(
+        main_dir_path=str(tmp_path), model_dir_name="receiver",
+        model_settings_from="xlsx", use_existing_data=False,
+        input_data_files_type="xlsx",
+    )
+    shutil.copy2(report["sets_file"], receiver / "sets.xlsx")
+    model.initialize_model_environment()
+    shutil.copy2(report["input_files"][0], receiver / "input_data" / "input_data.xlsx")
+    model.refresh_database_and_initialize_problem(force_overwrite=True)
+    model.run_model(solver="CLARABEL", verbose=False)
+    assert model.is_problem_solved
+    model.load_results_to_database(force_overwrite=True)
+    with sqlite3.connect(model.paths.sqlite_database) as connection:
+        result = pd.read_sql_query('SELECT * FROM "OUTPUT"', connection)
+    np.testing.assert_allclose(
+        result["values"].sum(), source.IMP_a.to_numpy().sum(), rtol=1e-8,
+    )
 
 
 def test_bare_set_mapping_to_both_directions(tmp_path, source):
@@ -555,3 +597,128 @@ def test_invalid_sync_sets_leave_existing_files_intact(tmp_path, source, selecti
     with pytest.raises(WrongInput, match="sync_sets"):
         source.to_cvxlab(model_settings=settings, path=target, mapping=mapping, sync_sets=selection)
     assert {path: path.read_bytes() for path in before} == before
+
+
+@pytest.mark.parametrize("form", ["mapping", "dataframe", "workbook"])
+def test_set_data_creates_classified_sets_without_seed_workbook(tmp_path, source, form):
+    settings = tmp_path / "settings.xlsx"
+    mapping = make_settings(settings, attributes=True)
+    activities = source.get_index("Activity")
+    target = mapping["sets"]["Activity_to"]  # copied set must update its source.
+    data = {item: {"annotation": "selected"} for item in activities}
+    if form != "mapping":
+        data = pd.DataFrame.from_dict(data, orient="index")
+        if form == "workbook":
+            data = data.rename_axis(target + "_Name").reset_index()
+            data = data.rename(columns={"annotation": target + "_annotation"})
+    supplied = {target: data, "manual": (pd.DataFrame({"Name": ["Additional member"]})
+                                          if form == "workbook" else ["Additional member"])}
+    original = deepcopy(supplied)
+    report = source.to_cvxlab(model_settings=settings, path=tmp_path / "model", mapping=mapping,
+                             set_data=supplied)
+    assert not report["pending_sets"] and not report["missing_attributes"]
+    assert not report["unmatched_coordinates"]
+    assert report["written_cells"]["DATA_S"] == source.S.size
+    root = mapping["sets"]["Activity_from"]
+    frame = pd.read_excel(report["sets_file"], sheet_name="_set_ACTIVITY_FROM")
+    assert frame[root + "_annotation"].eq("selected").all()
+    if form == "mapping":
+        assert supplied == original
+    else:
+        pd.testing.assert_frame_equal(supplied[target], original[target])
+    # Omitted values remain; an explicit value updates one retained classification.
+    item = activities[0]
+    source.to_cvxlab(model_settings=settings, path=report["path"], mapping=mapping,
+                     set_data={target: {item: {"annotation": "other"}, activities[1]: {"annotation": None}}})
+    frame = pd.read_excel(report["sets_file"], sheet_name="_set_ACTIVITY_FROM").set_index(root + "_Name")
+    assert frame.loc[item, root + "_annotation"] == "other"
+    assert frame.loc[activities[1], root + "_annotation"] == "selected"
+
+
+def test_filtered_tutorial_model_exports_and_loads_with_only_settings(tmp_path, source):
+    import cvxlab
+
+    settings = Path(__file__).parents[1] / "fixtures/cvxlab/sut_tutorial_settings.xlsx"
+    activities = source.get_index("Activity")
+    products = source.get_index("Commodity")
+    demand = source.get_index("Consumption category")
+    factors = source.get_index("Factor of production")
+    extensions = source.get_index("Satellite account")
+    mapping = {
+        "sets": {"Commodity_from": "products", "Commodity_to": "products",
+                 "Activity_from": "accounts", "Activity_to": "accounts",
+                 "Consumption category_to": "accounts", "Factor of production_from": "extensions",
+                 "Satellite account_from": "extensions"},
+        "matrices": {"S": "make_0", "U": "use_0", "Yc": "use_0", "IMP_a": "imports_0",
+                     "IMP_Y": "imports_0", "Va": "extensions_0", "Ea": "extensions_0",
+                     "EY": "extensions_0", "Xa": "total_activity_0", "Xc": "total_demand_0"},
+    }
+    classifications = {
+        "products": {name: {"agg_1": name} for name in products},
+        "accounts": {**{name: {"category": "intermediate", "agg_1": name} for name in activities},
+                     **{name: {"category": "final", "agg_1": name} for name in demand}},
+        "extensions": {**{name: {"category": "value_added", "agg_1": name} for name in factors},
+                       **{name: {"category": "environmental_flows", "agg_1": name} for name in extensions}},
+        "region": {"domestic": {"category": "domestic"}, "foreign": {"category": "foreign"}},
+        "scenarios": ["reference", "domestic_power", "power_mix", "mixed_case"],
+    }
+    target = tmp_path / "model"
+    report = source.to_cvxlab(model_settings=settings, path=target, mapping=mapping,
+                             set_data=classifications, sync_sets=["products", "accounts", "extensions"])
+    assert not report["pending_sets"] and not report["missing_attributes"]
+    assert not report["unmatched_coordinates"] and not report["pending_matrices"]
+    for name in set(mapping["matrices"].values()):
+        assert report["written_cells"][name] == sum(source.query(m).size for m, t in mapping["matrices"].items() if t == name)
+    assert len(pd.read_excel(report["input_files"][0], sheet_name="extensions_0")) == (
+        len(factors) * len(activities) + len(extensions) * (len(activities) + len(demand)))
+    receiver = tmp_path / "receiver"
+    receiver.mkdir()
+    shutil.copyfile(target / "model_settings.xlsx", receiver / "model_settings.xlsx")
+    model = cvxlab.Model(main_dir_path=str(tmp_path), model_dir_name="receiver", model_settings_from="xlsx")
+    shutil.copyfile(target / "sets.xlsx", receiver / "sets.xlsx")
+    model.initialize_model_environment()
+    shutil.copyfile(report["input_files"][0], receiver / "input_data/input_data.xlsx")
+    tables = list(pd.read_excel(report["input_files"][0], sheet_name=None))
+    model.core.database.load_data_input_files_to_database(table_key_list=tables, force_overwrite=True)
+    model.core.database.fill_nan_values_in_database(table_key_list=tables, force_overwrite=True)
+    with sqlite3.connect(receiver / "database.db") as connection:
+        frame = pd.read_sql_query('SELECT * FROM imports_0', connection)
+    assert frame["values"].sum() == pytest.approx(source.IMP_a.to_numpy().sum() + source.IMP_Y.to_numpy().sum())
+
+
+@pytest.mark.parametrize("invalid,match", [
+    ([], "set_data"),
+    ({"unknown": []}, "Unknown CVXLab set"),
+    ({"manual": "one"}, "must be"),
+    ({"manual": [None]}, "empty"),
+    ({"manual": ["duplicate", "duplicate"]}, "duplicate member"),
+    ({"manual": pd.DataFrame(index=["duplicate", "duplicate"])}, "duplicate member"),
+    ({"manual": pd.DataFrame([[1, 2]], columns=["x", "x"])}, "unique columns"),
+    ({"manual": {"item": {"typo": "value"}}}, "Unknown attribute"),
+    ({"manual": {"item": "value"}}, "must be a mapping"),
+    ({"activity_from": {"new": {"annotation": ["nested"]}}}, "must be a scalar"),
+    ({"activity_from": {"same": {"annotation": "selected"}},
+      "activity_to": {"same": {"annotation": "other"}}}, "Conflicting"),
+])
+def test_invalid_set_data_leaves_existing_files_intact(tmp_path, source, invalid, match):
+    settings = tmp_path / "settings.xlsx"
+    mapping = make_settings(settings, attributes=True)
+    target = tmp_path / "model"
+    source.to_cvxlab(model_settings=settings, path=target, mapping=mapping)
+    before = {p: p.read_bytes() for p in target.rglob("*.xlsx")}
+    # Use the actual axis names from the settings helper.
+    data = {mapping["sets"].get("Activity_" + key.rsplit("_", 1)[-1], key) if key.startswith("activity_") else key: value
+            for key, value in invalid.items()} if isinstance(invalid, dict) else invalid
+    with pytest.raises(WrongInput, match=match):
+        source.to_cvxlab(model_settings=settings, path=target, mapping=mapping, set_data=data)
+    assert {p: p.read_bytes() for p in before} == before
+
+
+def test_set_data_cannot_reintroduce_stale_synchronized_members(tmp_path, source):
+    settings = tmp_path / "settings.xlsx"
+    mapping = make_settings(settings, attributes=True)
+    name = mapping["sets"]["Activity_to"]
+    with pytest.raises(WrongInput, match="unmapped members"):
+        source.to_cvxlab(model_settings=settings, path=tmp_path / "model", mapping=mapping,
+                         sync_sets=[name], set_data={name: {"stale": {"annotation": "selected"}}})
+    assert not list((tmp_path / "model").glob("*.xlsx"))

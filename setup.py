@@ -47,7 +47,7 @@ setup(
     author_email="lorenzo.rinaldi@polimi.it",
     version=__version__,
     license="GNU General Public License v3.0",
-    python_requires=">=3.11,<3.14",
+    python_requires=">=3.11,<3.15",
     include_package_data=True,
     packages=find_packages(include=("mario", "mario.*")),
     package_data={
@@ -63,8 +63,8 @@ setup(
         },
     exclude_package_data={"mario.settings": ["api_keys.yaml"]},
     install_requires=[
-        "pandas == 3.0.2",
-        "numpy == 2.1.1",
+        "pandas>=2.3.3,<3",
+        "numpy>=2.3.3,<3",
         "xlsxwriter == 3.2.9",
         "plotly",
         "nbformat>=5.10.4",
@@ -74,16 +74,15 @@ setup(
         "pyxlsb",
         "h5py",
         "scipy",
-        # Later releases pin pandas 2.3.3; 1.1 also changes the bridge API.
-        "cvxlab==1.0.1b1",
+        # CVXLab 1.1 shares the pandas 2.3 line and supports Python 3.14.
+        "cvxlab>=1.1",
         "IPython >= 8.27.0",
         "pymrio",
         "pyyaml",
         "country_converter",
         "pyarrow>=17",
         # Live ENTSO-E import-mix fetch for update_trade_mix('electricity'). Only
-        # its raw XML client is used (pandas-version agnostic), so it coexists
-        # with the pinned pandas 3; pinned to the tested version.
+        # its raw XML client is used; pinned to the tested version.
         "entsoe-py == 0.8.0",
     ],
     extras_require={
@@ -94,7 +93,7 @@ setup(
             "scipy",
             "h5py",
             "pyxlsb",
-            "cvxlab==1.0.1b1",
+            "cvxlab>=1.1",
         ],
         "parquet": [
             "pyarrow>=17",
@@ -108,7 +107,7 @@ setup(
             "h5py",
             "pyarrow>=17",
             "pyxlsb",
-            "cvxlab==1.0.1b1",
+            "cvxlab>=1.1",
         ],
         "all": [
             "pytest",
@@ -117,7 +116,7 @@ setup(
             "h5py",
             "pyarrow>=17",
             "pyxlsb",
-            "cvxlab==1.0.1b1",
+            "cvxlab>=1.1",
         ],
     },
     # classifiers=[

@@ -18,10 +18,15 @@ Installation
 
    .. note::
 
-      MARIO requires **Python 3.11, 3.12 or 3.13** (``>=3.11,<3.14``).
-      Python 3.14 and later are **not supported**: MARIO pins ``numpy==2.1.1``,
-      which supports Python only up to 3.13. Always specify a supported Python
-      version when creating an environment, as in the example above.
+      MARIO supports **Python 3.11–3.14**
+      (``>=3.11,<3.15``), with CVXLab 1.1 and pandas 2.3 in one environment.
+      Its CVXLab requirement is ``cvxlab>=1.1``, with no upper version bound.
+
+When using CVXLab alongside MARIO, install both in the active environment and
+run ``python -m pip check`` to check their dependencies. Specifying an
+incompatible version of either package in the same install command causes pip
+to reject the combination. Installing them in separate commands can replace
+an existing dependency and leave the environment inconsistent.
 
 Test the installation
 ---------------------

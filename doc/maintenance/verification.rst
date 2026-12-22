@@ -105,6 +105,22 @@ Do not rerun every real database for a wording-only edit.
 Example verification
 --------------------
 
+After changing Python support or scientific dependency ranges, install the
+candidate wheel with normal dependency resolution in a fresh virtual environment
+for each newly supported Python version and an existing supported version.
+Import MARIO from outside the checkout and run ``python -m pip check``; an
+installation with ``--no-deps`` or an overridden ``PYTHONPATH`` does not verify
+the declared environment. Run the library suite and the real CVXLab Excel/CSV
+split checks. Also export a separate-import SUT, load the workbooks through
+CVXLab's public initialization methods and solve a small model whose result
+depends on the exported values. ``runtime-tests.yml`` maintains this check
+across the declared Python versions. Keep the installation guide, README and
+the CVXLab notebook's environment instructions aligned with package metadata.
+The runtime matrix excludes ``test_hybrid_exiobase.py``, whose full-size source
+files would otherwise be downloaded in each job. For a dependency change, run
+that module locally against the existing cache as well; do not infer its result
+from the offline matrix.
+
 For national SUT import parsers, compare ``U + IMP_a`` and ``Yc + IMP_Y``
 cell by cell against the source total-use workbooks. Check imported rows against
 the official import-use table, and verify both product and activity balances
@@ -297,3 +313,11 @@ Open ``http://127.0.0.1:8765``. For affected pages:
 
 A local build is not an online deployment. Report the preview location and
 verification limits accurately; publishing is a separate task.
+
+For programmatic CVXLab classifications, test an initial export from only the
+settings workbook and Python set data, with no receiving sets or input workbook.
+Include shared filtered account/extension domains, unmapped region/scenario
+labels, copied-set aliases and attribute-preserving repeat exports. Compare
+the populated matrices by coordinates and load the actual generated workbooks
+into CVXLab SQLite. Reject conflicting alias data and stale synchronized
+classifications without replacing existing destination files.
