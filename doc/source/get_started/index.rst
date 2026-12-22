@@ -18,13 +18,9 @@ Installation
 
    .. note::
 
-      The development version supports **Python 3.11–3.14**
+      MARIO supports **Python 3.11–3.14**
       (``>=3.11,<3.15``), with CVXLab 1.1 and pandas 2.3 in one environment.
       Its CVXLab requirement is ``cvxlab>=1.1``, with no upper version bound.
-      Published MARIO 1.3.6 supports Python 3.11–3.13 and requires
-      CVXLab 1.0.1b1. To test the newer combination before its release,
-      install a checkout of the development version with
-      ``python -m pip install .`` instead of installing 1.3.6 from PyPI.
 
 When using CVXLab alongside MARIO, install both in the active environment and
 run ``python -m pip check`` to check their dependencies. Specifying an

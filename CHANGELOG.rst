@@ -5,8 +5,10 @@ Release History
 All notable changes to MARIO, newest first. Versions match the ``mariopy``
 package on PyPI, and dates are its publication dates.
 
-Unreleased
-----------
+v1.3.7
+------
+
+Released on 22 December 2026.
 
 * Add ``set_data`` to ``to_cvxlab()`` to supply set members, categories and
   reporting groups through Python, including unmapped region/scenario domains.
