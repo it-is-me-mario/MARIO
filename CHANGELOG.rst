@@ -5,6 +5,22 @@ Release History
 All notable changes to MARIO, newest first. Versions match the ``mariopy``
 package on PyPI, and dates are its publication dates.
 
+v1.3.8
+------
+
+Released on 22 December 2026.
+
+* Support regional extraction of hybrid SUTs with ``imports_by="commodity"``,
+  retaining product-specific physical or monetary units in both separate import
+  blocks and factor accounts. Preserve intermediate and final-demand imports,
+  native flows and satellite accounts through Excel and Parquet round trips.
+* Preserve empty factor-classification coordinates when reading flat SUT
+  exports, so domestic factors and product-classified imports reload together.
+  Retain native import axis names when rebuilding flat accounting blocks.
+* Export commodity-specific units for hybrid import flows and coefficients.
+  Reject unclassified import totals, activity-classified imports and hybrid
+  trade routes requiring incompatible product units to be combined.
+
 v1.3.7
 ------
 

@@ -7,7 +7,7 @@ import pandas as pd
 from scipy import sparse
 
 from mario.compute.helpers import _is_sparse_backed_dataframe, sparse_frame_from_spmatrix
-from mario.log_exc.exceptions import WrongInput
+from mario.log_exc.exceptions import NotImplementable, WrongInput
 from mario.model.conventions import _MASTER_INDEX as MI
 from mario.ops.chenery_moses import read_flows
 from mario.ops.import_accounts import (
@@ -152,6 +152,21 @@ def transform(database, selected, *, trade_resolution, layout, imports_by):
             name = prefix + suffix
             native[name] = _align(blocks[name], rows, axis)
 
+    hybrid = database.is_hybrid
+    if hybrid:
+        # U/Yc and commodity-classified incoming S retain their product units.
+        # The following routes would collapse unlike products onto an activity.
+        if native["S"][a, :][:, ~c].nnz:
+            raise NotImplementable(
+                "Hybrid extraction cannot collapse cross-border supply exports "
+                "into activity final demand with heterogeneous product units."
+            )
+        if native["Ya"][~a, :][:, n].nnz:
+            raise NotImplementable(
+                "Hybrid extraction cannot allocate imported activity final demand "
+                "across products with heterogeneous measurement units."
+            )
+
     by = imports_by or ("commodity" if layout == "sectorized" else None)
     import_keys, import_a, import_c, import_y = _imports(
         *(native[name] for name in ("S", "U", "Ya", "Yc")),
@@ -216,15 +231,15 @@ def transform(database, selected, *, trade_resolution, layout, imports_by):
                          ("f", database.get_index(MI["f"], flat=True) + ["imports"])):
         indexes[code] = {"main": list(dict.fromkeys(values))}
     units = {key: value.copy(deep=True) for key, value in database.units.items()}
-    monetary_unit = database.units[MI["a"]]["unit"].iloc[0]
-    units[MI["f"]].loc["imports", "unit"] = monetary_unit
+    import_unit = "commodity-specific" if hybrid else database.units[MI["a"]]["unit"].iloc[0]
+    units[MI["f"]].loc["imports", "unit"] = import_unit
 
     database.matrices = {"baseline": frames}
     database._indeces = indexes
     database.units = units
     from mario.model.configuration import update_configuration
     update_configuration(database, imports_by=by, trade_resolution=trade_resolution,
-                         import_representation="factor-accounts")
+                         import_representation="factor-accounts", import_unit=import_unit)
     register_factor_layout(database, target_f)
     database.meta._add_history(
         f"Transformation: SUT region subset {selected}; imports by {by or 'total'}, "

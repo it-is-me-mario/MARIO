@@ -224,6 +224,16 @@ unexamined change.
   and notebook calculations on small accounting/scenario fixtures. Run it
   when changing those examples; source-database and live-provider runs remain
   separate checks.
+  For hybrid SUT extraction, keep imports classified by commodity. Reconcile
+  domestic plus imported use against the original quantities per product and
+  buyer, separately for intermediate and final use. Check both accounting
+  representations, explicit partners, sparse storage, conversion and database
+  round trips. Flat import flows and coefficients must use each commodity's
+  declared numerator unit; never substitute one common monetary unit. Include
+  failures for routes that would aggregate unlike product units, before any
+  source state is replaced. ``tests/integration/test_hybrid_regional_imports.py``
+  exercises this workflow without a large external fixture.
+
 * Run ``python -m pytest tests/integration/test_table_transformations.py`` when
   changing regional extraction, trade representation or SUT-to-IOT conversion.
   The workflows reconcile bilateral trade and national import accounts against

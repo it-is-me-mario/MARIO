@@ -1342,6 +1342,11 @@ class Database(CoreModel):
 
         Notes
         -----
+        Hybrid SUTs require commodity-classified imports, preserving each
+        product's declared unit in either import representation. Unclassified
+        totals, activity-classified imports, outgoing cross-border supply and
+        imported activity final demand remain unsupported for hybrid tables.
+
         The selected regions keep their endogenous transactions with each other.
         All excluded regions are moved outside the endogenous system and are
         represented as exogenous imports and exports.
@@ -1415,9 +1420,6 @@ class Database(CoreModel):
 
             return new
 
-        if self.is_hybrid:
-            raise NotImplementable("Hybrid tables are not supported.")
-
         if not self.is_multi_region:
             raise NotImplementable("Database is already a single region database.")
 
@@ -1469,6 +1471,17 @@ class Database(CoreModel):
         if externalized_trade_layout not in {"legacy", "sectorized"}:
             raise WrongInput(
                 "externalized_trade_layout should be either 'legacy' or 'sectorized'."
+            )
+
+        if self.is_hybrid and not (
+            self.table_type == "SUT" and (
+                imports_by == "commodity"
+                or (imports_by is None and externalized_trade_layout == "sectorized")
+            )
+        ):
+            raise NotImplementable(
+                "Hybrid regional extraction requires a SUT with imports_by='commodity' "
+                "to preserve each product's measurement unit."
             )
 
         if self.table_type == "SUT":
@@ -1526,6 +1539,11 @@ class Database(CoreModel):
 
         Notes
         -----
+        Hybrid SUTs are supported with ``imports_by="commodity"``. Import rows
+        retain commodity units in either representation. Imported activity
+        final demand and activity exports through cross-border supply are not
+        supported for hybrid tables because their product units can differ.
+
         This is a convenience wrapper around ``to_region_subset([region], ...)``.
         Use ``to_region_subset(...)`` when you need to keep more than one region
         explicit while externalizing the rest of the world.
