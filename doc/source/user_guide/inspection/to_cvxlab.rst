@@ -130,6 +130,66 @@ before destination files are updated. A source whose extra coordinates are
 pending is listed in ``pending_matrices`` while other complete blocks can be
 transferred. ``written_cells`` counts the cells written to each target table.
 
+Supply classifications in Python
+---------------------------------
+
+Use ``set_data`` to generate classified ``sets.xlsx`` without a seed workbook.
+It maps **CVXLab set names** to member data. Supply a dictionary of member names
+and attribute dictionaries, a DataFrame indexed by member names, or a list of
+names for a set without attributes. The model settings still define the
+available attributes, filters and table coordinates.
+
+For example, a receiving model may declare ``accounts.category`` with
+``intermediate`` and ``final`` values, ``extensions.category`` with
+``value_added`` and ``environmental_flows``, and a separate scenario set:
+
+.. code-block:: python
+
+   set_data = {
+       "accounts": {
+           **{name: {"category": "intermediate"}
+              for name in db.get_index("Activity")},
+           **{name: {"category": "final"}
+              for name in db.get_index("Consumption category")},
+       },
+       "extensions": {
+           **{name: {"category": "value_added"}
+              for name in db.get_index("Factor of production")},
+           **{name: {"category": "environmental_flows"}
+              for name in db.get_index("Satellite account")},
+       },
+       "scenarios": ["reference", "policy"],
+   }
+   report = db.to_cvxlab(
+       model_settings="combined_model_settings.xlsx",
+       path="combined_model",
+       mapping=shared_mapping,
+       set_data=set_data,
+   )
+
+Use this example with settings declaring these set names and attributes. If
+``agg_1`` reporting groups or other fields are declared, provide those too.
+For DataFrames, use member names as the index; column names identify attributes.
+A ``Name`` column or the full declared name column can be used instead of the
+index. Both short attributes such as ``category`` and full workbook headers
+such as ``accounts_category`` are accepted. Input dictionaries and frames are
+not modified.
+
+``set_data`` also supplies unmapped domains, such as the receiving model's
+region labels or policy scenarios. These are configuration choices; they do
+not create new MARIO scenarios or economic observations. MARIO generates
+``sets.xlsx`` and the input workbook after applying these classifications.
+Only the source settings workbook and any data used to construct the explicit
+classifications are required beforehand.
+
+Repeated exports preserve attributes omitted from ``set_data``. Nonempty
+explicit values update the corresponding cells; null or empty cells leave
+existing classifications unchanged. Copied sets update their source sheet.
+Unknown sets/attributes, duplicate members and contradictory classifications
+through aliases fail before destination files are replaced. When a mapped set
+is synchronized, supplied classifications must remain inside its mapped domain.
+An unmapped set explicitly supplied here can also be named in ``sync_sets``.
+
 Update existing workbooks
 -------------------------
 

@@ -4662,7 +4662,7 @@ class Database(CoreModel):
             self, path=path, include_scenarios=include_scenarios,
         )
 
-    def to_cvxlab(self, *, model_settings, path, mapping, scenarios="baseline", sync_sets=None):
+    def to_cvxlab(self, *, model_settings, path, mapping, scenarios="baseline", sync_sets=None, set_data=None):
         """Fill CVXLab set and input workbooks using explicit name mappings.
 
         Parameters
@@ -4686,13 +4686,26 @@ class Database(CoreModel):
             Existing MARIO scenarios to transfer. Defaults to ``"baseline"``.
             Multiple scenarios require an explicit ``Scenario`` mapping.
         sync_sets : str or iterable of str, optional
-            Mapped CVXLab set names whose members must match the current
-            MARIO export. Defaults to None, preserving existing members.
+            CVXLab set names whose members must match the current MARIO
+            export or the explicit members in ``set_data``. Defaults to None, preserving existing members.
             For a shared target, use the union of all mapped source axes.
             A copied set synchronizes its source and all aliases. Remove
             obsolete members and records referencing them in every dependent
             exogenous table, including unmapped tables and other scenarios.
             Retain attributes of surviving members and unrelated workbook data.
+
+        set_data : dict, optional
+            CVXLab set names mapped to explicit member classifications. Each
+            value is a member-to-attributes dictionary, a DataFrame indexed by
+            member names, or a list of member names. Attribute keys may be
+            short names such as ``category`` and ``agg_1`` or full workbook
+            headers. A DataFrame may instead contain ``Name`` or the declared
+            member-name column. Populate unmapped sets such as regions or
+            receiving scenarios here. Explicit nonempty attributes overwrite
+            existing values; omitted/empty attributes are preserved. Copied
+            sets update their source sheet; conflicting alias data is rejected.
+            Synchronizing a mapped set rejects supplied members outside its
+            MARIO domain. Unmapped sets supplied here can also be synchronized.
 
         Returns
         -------
@@ -4714,7 +4727,8 @@ class Database(CoreModel):
         in MARIO's runtime dependencies. CVXLab generates the
         workbook structures. Existing set members and attributes are kept,
         new mapped members are appended, and mapped matrix cells are
-        updated by their coordinates. Other input tables and workbook
+        updated by their coordinates. Explicit ``set_data`` values update
+        the corresponding classifications. Other input tables and workbook
         sheets retain their existing contents. Missing information is
         reported so that the method can be called again after completion.
 
@@ -4734,7 +4748,7 @@ class Database(CoreModel):
 
         return export_to_cvxlab(
             self, model_settings=model_settings, path=path,
-            mapping=mapping, scenarios=scenarios, sync_sets=sync_sets,
+            mapping=mapping, scenarios=scenarios, sync_sets=sync_sets, set_data=set_data,
         )
 
     def to_pymrio(

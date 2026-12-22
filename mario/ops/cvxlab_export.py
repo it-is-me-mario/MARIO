@@ -111,13 +111,68 @@ def _order_set_definitions(path, order):
     book.close()
 
 
-def _populate_sets(database, model, existing, path, set_map, matrix_map, payloads, scenarios, sync_sets):
+def _set_data_records(set_data, sets):
+    """Normalize explicit members/attributes onto the workbook's source sets."""
+    if set_data is None:
+        return {}
+    if not isinstance(set_data, Mapping):
+        raise WrongInput("set_data must map CVXLab set names to member data.")
+    result = {}
+    for name, data in set_data.items():
+        if name not in sets:
+            raise WrongInput(f"Unknown CVXLab set {name!r} in set_data.")
+        root = _set_chain(sets, name)[-1]
+        table = sets[root]
+        headers = set(table.set_excel_file_headers) - {table.set_name_header}
+        if isinstance(data, pd.DataFrame):
+            if data.columns.duplicated().any() or isinstance(data.index, pd.MultiIndex):
+                raise WrongInput(f"set_data[{name!r}] requires unique columns and a single member index.")
+            names = {"Name", table.set_name_header, sets[name].set_name_header}
+            columns = [column for column in data.columns if column in names]
+            if len(columns) > 1:
+                raise WrongInput(f"set_data[{name!r}] has several member-name columns.")
+            frame = data.set_index(columns[0]) if columns else data
+            records = ((label, dict(zip(frame.columns, values)))
+                       for label, values in zip(frame.index, frame.to_numpy()))
+        elif isinstance(data, Mapping):
+            records = data.items()
+        elif isinstance(data, (list, tuple, pd.Index)):
+            records = ((label, {}) for label in data)
+        else:
+            raise WrongInput(f"set_data[{name!r}] must be a member mapping, DataFrame or list of names.")
+        present = set()
+        target = result.setdefault(root, {})
+        for label, attributes in records:
+            if not pd.api.types.is_scalar(label) or (label := _key(label)) is None:
+                raise WrongInput(f"set_data[{name!r}] contains an empty or non-scalar member.")
+            if label in present:
+                raise WrongInput(f"set_data[{name!r}] contains duplicate member {label!r}.")
+            present.add(label)
+            if not isinstance(attributes, Mapping):
+                raise WrongInput(f"Attributes of set_data[{name!r}][{label!r}] must be a mapping.")
+            row = target.setdefault(label, {})
+            for attribute, value in attributes.items():
+                column = attribute
+                if column not in headers and isinstance(attribute, str):
+                    short = attribute.removeprefix(name + "_")
+                    column = root + "_" + short
+                if column not in headers:
+                    raise WrongInput(f"Unknown attribute {attribute!r} for CVXLab set {name!r}.")
+                if not pd.api.types.is_scalar(value):
+                    raise WrongInput(f"Attribute {attribute!r} for member {label!r} must be a scalar.")
+                if _key(value) is None:
+                    continue  # Omitted values do not erase existing classifications.
+                if column in row and row[column] != value:
+                    raise WrongInput(f"Conflicting set_data for {root!r}, member {label!r}, attribute {column!r}.")
+                row[column] = value
+    return result
+
+
+def _populate_sets(database, model, existing, path, set_map, matrix_map, payloads, scenarios, sync_sets, set_data):
     sets = model.core.index.sets
     unknown = [target for _, target in set_map if target not in sets]
     if unknown:
         raise WrongInput(f"Unknown CVXLab sets {unknown}.")
-    template = load_workbook(path)
-    book = load_workbook(existing) if existing.is_file() else template
     members = {}
     for source, target in set_map:
         values = []
@@ -136,14 +191,23 @@ def _populate_sets(database, model, existing, path, set_map, matrix_map, payload
     try:
         selected = [sync_sets] if isinstance(sync_sets, str) else ([] if sync_sets is None else list(sync_sets))
     except TypeError as error:
-        raise WrongInput("sync_sets must name mapped CVXLab sets.") from error
+        raise WrongInput("sync_sets must name mapped CVXLab sets or sets supplied in set_data.") from error
     if any(not isinstance(name, str) or name not in sets for name in selected):
-        raise WrongInput("sync_sets must name mapped CVXLab sets.")
+        raise WrongInput("sync_sets must name mapped CVXLab sets or sets supplied in set_data.")
     roots = {_set_chain(sets, name)[-1] for name in selected}
+    supplied = _set_data_records(set_data, sets)
+    for root, records in supplied.items():
+        if root in roots and root in members:
+            outside = set(records).difference(map(_key, members[root]))
+            if outside:
+                raise WrongInput(f"set_data for synchronized set {root!r} contains unmapped members {sorted(outside)}.")
+        members.setdefault(root, []).extend(records)
     if not roots.issubset(members):
-        raise WrongInput("sync_sets must name mapped CVXLab sets.")
+        raise WrongInput("sync_sets must name mapped CVXLab sets or sets supplied in set_data.")
     domains = {name: set(map(_key, members[root])) for name in sets
                if (root := _set_chain(sets, name)[-1]) in roots}
+    template = load_workbook(path)
+    book = load_workbook(existing) if existing.is_file() else template
     removed_members = {}
     for name, table in sets.items():
         if table.copy_from:
@@ -179,6 +243,10 @@ def _populate_sets(database, model, existing, path, set_map, matrix_map, payload
             if label is not None and label not in known:
                 sheet.cell(sheet.max_row + 1, column, label)
                 known.add(label)
+        rows = {_key(sheet.cell(row, column).value): row for row in range(2, sheet.max_row + 1)}
+        for label, attributes in supplied.get(name, {}).items():
+            for header, value in attributes.items():
+                sheet.cell(rows[label], headers[header], value)
     book.save(path)
     book.close()
     if book is not template:
@@ -393,7 +461,7 @@ def _commit_files(files, destination, originals, backup):
         raise
 
 
-def export_to_cvxlab(database, *, model_settings, path, mapping, scenarios="baseline", sync_sets=None):
+def export_to_cvxlab(database, *, model_settings, path, mapping, scenarios="baseline", sync_sets=None, set_data=None):
     """Prepare mapped CVXLab workbooks in isolation, then commit their updates."""
     if cvxlab_bridge.cl is None:
         raise ImportError("to_cvxlab() requires the optional 'cvxlab' package.")
@@ -420,7 +488,7 @@ def export_to_cvxlab(database, *, model_settings, path, mapping, scenarios="base
             raise WrongInput(f"Map matrices to CVXLab exogenous input tables. Unknown tables {sorted(unknown)}.")
         pending_sets, missing_attributes, sync_domains, removed_members = _populate_sets(
             database, model, destination / names[1], stage / names[1], set_map,
-            mapping["matrices"], payloads, selected, sync_sets,
+            mapping["matrices"], payloads, selected, sync_sets, set_data,
         )
         generated, exogenous = _generate_inputs(model, pending_sets)
         grouped = {}

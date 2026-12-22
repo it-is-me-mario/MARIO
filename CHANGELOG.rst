@@ -8,6 +8,12 @@ package on PyPI, and dates are its publication dates.
 Unreleased
 ----------
 
+* Add ``set_data`` to ``to_cvxlab()`` to supply set members, categories and
+  reporting groups through Python, including unmapped region/scenario domains.
+  Generate classified ``sets.xlsx`` and input tables from model settings alone,
+  preserving omitted existing attributes and validating aliases and synchronized
+  domains before updating files.
+
 * Support CVXLab 1.1 in the same environment as MARIO, using its compatible
   pandas 2.3 dependency and updating NumPy to a Python 3.14-compatible range.
   Extend the supported Python range to 3.11–3.14. Require ``cvxlab>=1.1``

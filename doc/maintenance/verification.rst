@@ -313,3 +313,11 @@ Open ``http://127.0.0.1:8765``. For affected pages:
 
 A local build is not an online deployment. Report the preview location and
 verification limits accurately; publishing is a separate task.
+
+For programmatic CVXLab classifications, test an initial export from only the
+settings workbook and Python set data, with no receiving sets or input workbook.
+Include shared filtered account/extension domains, unmapped region/scenario
+labels, copied-set aliases and attribute-preserving repeat exports. Compare
+the populated matrices by coordinates and load the actual generated workbooks
+into CVXLab SQLite. Reject conflicting alias data and stale synchronized
+classifications without replacing existing destination files.
