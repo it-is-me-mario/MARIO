@@ -224,7 +224,7 @@ the baseline and discards other scenarios.
      - Retained transactions, final demand with exports, factors with
        intermediate imports, and direct environmental accounts.
 
-Imports are exogenous monetary inputs, not domestic value added, even though
+Imports are exogenous inputs, not domestic value added, even though
 their accounts share the factor matrices. Their upstream foreign emissions
 are not added to domestic environmental accounts. Imported final demand is
 retained in ``VY`` for both table types, including the default extraction.
