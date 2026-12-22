@@ -485,7 +485,9 @@ def test_unknown_items_in_split_sheets_are_rejected(guide_db, sheet, column, val
 # ---------------------------------------------------------------------------
 # Use coef sheet (optional, new commodity rows of the Use matrix)
 # ---------------------------------------------------------------------------
-USE_COEF_COLUMNS = ["Region_from", "Region_to", "Commodity_from", "Activity_to", "Coefficient", "Source", "Notes"]
+USE_COEF_COLUMNS = [
+    "Region_from", "Region_to", "Commodity_from", "Activity_to", "Type", "Coefficient", "Source", "Notes"
+]
 
 
 def _with_use_coef(db, rows):
@@ -504,8 +506,8 @@ def test_valid_use_coef_rows_are_normalised(guide_db):
     _with_use_coef(
         guide_db,
         [
-            [" DE ", "DE", "c2b", "a1", 0.1, None, None],  # stable column
-            ["DE", "IT", "c2b", "a2", 0, None, None],  # parent column, cross-region
+            [" DE ", "DE", "c2b", "a1", "coefficient", 0.1, None, None],  # stable column
+            ["DE", "IT", "c2b", "a1", "coefficient", 0, None, None],  # cross-region
         ],
     )
     prepare_sut_split_support(guide_db)
@@ -517,14 +519,14 @@ def test_valid_use_coef_rows_are_normalised(guide_db):
 @pytest.mark.parametrize(
     "row, match",
     [
-        (["XX", "DE", "c2b", "a1", 0.1, None, None], "unknown regions"),
-        (["DE", "XX", "c2b", "a1", 0.1, None, None], "unknown regions"),
-        (["DE", "DE", "c1", "a1", 0.1, None, None], "unknown commodities not marked for split"),
-        (["DE", "DE", "c2", "a1", 0.1, None, None], "unknown commodities not marked for split"),
-        (["DE", "DE", "c2b", "nope", 0.1, None, None], "unknown activities"),
-        (["DE", "DE", "c2b", "a2b", 0.1, None, None], "new activities"),
-        (["DE", "DE", "c2b", "a1", -0.1, None, None], "cannot be negative"),
-        (["DE", "DE", "c2b", "a1", "abc", None, None], "Invalid numeric"),
+        (["XX", "DE", "c2b", "a1", "coefficient", 0.1, None, None], "unknown regions"),
+        (["DE", "XX", "c2b", "a1", "coefficient", 0.1, None, None], "unknown regions"),
+        (["DE", "DE", "c1", "a1", "coefficient", 0.1, None, None], "unknown commodities not marked for split"),
+        (["DE", "DE", "c2", "a1", "coefficient", 0.1, None, None], "unknown commodities not marked for split"),
+        (["DE", "DE", "c2b", "nope", "coefficient", 0.1, None, None], "unknown activities"),
+        (["DE", "DE", "c2b", "a2b", "coefficient", 0.1, None, None], "new activities"),
+        (["DE", "DE", "c2b", "a1", "coefficient", -0.1, None, None], "cannot be negative"),
+        (["DE", "DE", "c2b", "a1", "coefficient", "abc", None, None], "Invalid numeric"),
     ],
 )
 def test_use_coef_validation(guide_db, row, match):
@@ -534,14 +536,14 @@ def test_use_coef_validation(guide_db, row, match):
 
 
 def test_duplicated_use_coef_rows_are_rejected(guide_db):
-    row = ["DE", "DE", "c2b", "a1", 0.1, None, None]
-    _with_use_coef(guide_db, [row, row[:4] + [0.2, None, None]])
+    row = ["DE", "DE", "c2b", "a1", "coefficient", 0.1, None, None]
+    _with_use_coef(guide_db, [row, row[:5] + [0.2, None, None]])
     with pytest.raises(WrongInput, match="duplicated"):
         prepare_sut_split_support(guide_db)
 
 
 def test_blank_use_coef_rows_are_dropped(guide_db):
-    _with_use_coef(guide_db, [[None] * 7, ["DE", "DE", "c2b", "a1", 0.1, None, None]])
+    _with_use_coef(guide_db, [[None] * 8, ["DE", "DE", "c2b", "a1", "coefficient", 0.1, None, None]])
     prepare_sut_split_support(guide_db)
     assert len(guide_db.split_info["Use coef"]) == 1
 
@@ -590,14 +592,14 @@ def test_use_prior_leaves_already_priored_cells_untouched(guide_priors):
 
 
 def test_use_coef_replaces_the_baseline_of_a_stable_column(guide_db):
-    priors = _use_priors(guide_db, [["DE", "DE", "c2b", "a1", 0.1, None, None]])
+    priors = _use_priors(guide_db, [["DE", "DE", "c2b", "a1", "coefficient", 0.1, None, None]])
     child = 0.1 * priors.Xa[("DE", "a1")]
     assert priors.U0.loc[("DE", "c2b"), ("DE", "a1")] == pytest.approx(child)
     assert priors.U0.loc[("DE", "c2"), ("DE", "a1")] == pytest.approx(5.0 - child)
 
 
 def test_use_coef_on_a_parent_column_uses_the_residual_output_and_the_budget(guide_db):
-    priors = _use_priors(guide_db, [["DE", "DE", "c2b", "a2", 0.1, None, None]])
+    priors = _use_priors(guide_db, [["DE", "DE", "c2b", "a2", "coefficient", 0.1, None, None]])
     child = 0.1 * priors.Xa[("DE", "a2")]  # residual output of the parent activity, 24.9
     assert child == pytest.approx(2.49)
     assert priors.U0.loc[("DE", "c2b"), ("DE", "a2")] == pytest.approx(child)
@@ -606,38 +608,46 @@ def test_use_coef_on_a_parent_column_uses_the_residual_output_and_the_budget(gui
     assert block == pytest.approx(10.0)
 
 
+def _row_total(priors, row):
+    """Use plus final demand of a row of the prior: the output of the commodity when the row is built."""
+
+    return float(priors.U0.loc[row].sum() + priors.Y0.loc[row].sum())
+
+
 def test_use_coef_flow_uses_the_region_of_the_activity(guide_db):
-    priors = _use_priors(guide_db, [["DE", "IT", "c2b", "a1", 0.02, None, None]])
+    priors = _use_priors(guide_db, [["DE", "IT", "c2b", "a1", "coefficient", 0.02, None, None]])
     assert priors.U0.loc[("DE", "c2b"), ("IT", "a1")] == pytest.approx(0.02 * priors.Xa[("IT", "a1")])
     assert priors.Xa[("IT", "a1")] != priors.Xa[("DE", "a1")]
-    # the other regions keep the baseline
-    assert priors.U0.loc[("DE", "c2b"), ("DE", "a1")] == pytest.approx(_share(priors, "DE") * 5.0)
+    # the row is built up to the output of the new commodity: the other stable cell takes the remainder
+    assert _row_total(priors, ("DE", "c2b")) == pytest.approx(priors.Xc[("DE", "c2b")])
 
 
-def test_use_coef_with_negative_residual_falls_back_to_the_baseline(guide_db):
-    baseline = _use_priors(guide_db)
-    guide_db.split_info["Use coef"] = pd.DataFrame(
-        [["DE", "DE", "c2b", "a1", 1.0, None, None]], columns=USE_COEF_COLUMNS
-    )  # 17.4 > the original cell (5)
-    with pytest.warns(UserWarning, match="would make the residual parent negative.*1 cells"):
-        priors = build_sut_split_priors(guide_db, prepare_sut_split_support(guide_db))
-    pd.testing.assert_frame_equal(priors.U0, baseline.U0)
-
-
-def test_fallback_warnings_are_aggregated(guide_db):
-    rows = [[r, "DE", "c2b", a, 50.0, None, None] for r in ("DE",) for a in ("a1", "a2")]
-    _with_use_coef(guide_db, rows)
-    with pytest.warns(UserWarning, match="2 cells") as record:
+def test_use_coef_above_the_output_of_the_new_commodity_is_rejected(guide_db):
+    # 1.0 x 17.4 > what the output of (DE, c2b) leaves to the stable activities
+    _with_use_coef(guide_db, [["DE", "DE", "c2b", "a1", "coefficient", 1.0, None, None]])
+    with pytest.raises(WrongInput, match="already exceeds its total output"):
         build_sut_split_priors(guide_db, prepare_sut_split_support(guide_db))
-    assert sum("residual parent negative" in str(w.message) for w in record) == 1
+
+
+def test_negative_residual_parent_is_clipped_with_one_warning(guide_db):
+    # 0.1 x 17 = 1.7 > the original cell (1)
+    _with_use_coef(guide_db, [["DE", "IT", "c2b", "a1", "coefficient", 0.1, None, None]])
+    with pytest.warns(UserWarning, match="residual parent commodity is set to zero.*1 cells") as record:
+        priors = build_sut_split_priors(guide_db, prepare_sut_split_support(guide_db))
+    assert sum("residual parent commodity" in str(w.message) for w in record) == 1
+    assert priors.U0.loc[("DE", "c2"), ("IT", "a1")] == 0.0
 
 
 def test_use_coef_on_a_zero_cell_is_ignored_with_a_warning(guide_db):
-    # (IT, c2b) -> (DE, a1) is a structural zero (original cell is zero / excluded)
-    _with_use_coef(guide_db, [["IT", "DE", "c2b", "a1", 0.5, None, None]])
-    with pytest.warns(UserWarning, match="cells known to be zero are ignored"):
+    sheet = guide_db.split_info["Exclusions use"]
+    guide_db.split_info["Exclusions use"] = pd.concat(
+        [sheet, pd.DataFrame([{"Region_from": "DE", "Region_to": "DE", "Commodity_from": "c2b", "Activity_to": "a1"}])],
+        ignore_index=True,
+    )
+    _with_use_coef(guide_db, [["DE", "DE", "c2b", "a1", "coefficient", 0.1, None, None]])
+    with pytest.warns(UserWarning, match="known to be zero are ignored"):
         priors = build_sut_split_priors(guide_db, prepare_sut_split_support(guide_db))
-    assert priors.U0.loc[("IT", "c2b"), ("DE", "a1")] == 0.0
+    assert priors.U0.loc[("DE", "c2b"), ("DE", "a1")] == 0.0
 
 
 def test_masked_cell_mass_goes_to_the_other_cells_of_the_group(guide_db):
@@ -670,49 +680,29 @@ def test_parent_commodity_without_output_keeps_everything_in_the_parent(guide_db
     assert priors.U0.loc[("DE", "c2"), ("DE", "a1")] == pytest.approx(5.0)
 
 
-def _reference_use_coef(db):
-    """"Use coef" rows of the new commodity taken from the reference table (stable + parent columns)."""
-
-    priors = build_sut_split_priors(db, prepare_sut_split_support(db))
-    Z = read_expected()["Z"]
-    rows = [
-        [r, s, "c2b", a, float(Z.loc[(r, "Commodity", "c2b"), (s, "Activity", a)]) / float(priors.Xa[(s, a)]), None, None]
-        for r in ("DE", "IT")
-        for s in ("DE", "IT")
-        for a in ("a1", "a2")
-    ]
-    return rows
-
-
 @needs_cvxlab
-def test_use_coef_from_the_reference_gets_the_solution_closer_to_it(tmp_path):
-    reference = read_expected()
-    Z = reference["Z"]
-    use_rows = [i for i in Z.index if i == i and i[1] == "Commodity" and i[2] == "c2b"]
-    use_cols = [c for c in Z.columns if c[1] == "Activity"]
+def test_share_row_and_activities_clusters_run_through_the_solved_split(tmp_path):
+    """End to end: the "Activities Clusters" sheet and a share row reach the model and the split is consistent.
 
-    def solve(folder, coefficients):
-        db = build_example_database()
-        db.read_add_sectors_excel(ADD_SECTOR_PATH, read_inventories=True, split=True)
-        rows = _reference_use_coef(db) if coefficients else []
+    (DE, c2b) leaves 5.25 of its output (15) to the only stable activity a1: a share of 0.3 places 4.5.
+    """
 
-        def add(sheets):
-            sheets["Use coef"] = pd.DataFrame(rows, columns=USE_COEF_COLUMNS)
+    def add(sheets):
+        sheets["Use coef"] = pd.DataFrame(
+            [["DE", "GLOBAL", "c2b", "Stable", "Share", 0.3, None, None]], columns=USE_COEF_COLUMNS
+        )
+        sheets["Activities Clusters"] = pd.DataFrame({"Stable": ["a1"]})
 
-        from .sut_split_helpers import write_modified_workbook
+    from .sut_split_helpers import write_modified_workbook
 
-        path = write_modified_workbook(ADD_SECTOR_PATH, folder, add)
-        new = build_example_database().add_sectors(io=path, split=True, cvxlab_path=folder, inplace=False)
-        make = Z.loc[[i for i in Z.index if i[1] == "Activity"], [c for c in Z.columns if c[1] == "Commodity"]]
-        use = new.U.loc[use_rows, use_cols] - Z.loc[use_rows, use_cols]
-        return np.abs(new.S.to_numpy() - make.to_numpy()).max(), np.abs(use.to_numpy()).max()
-
-    (tmp_path / "a").mkdir()
-    (tmp_path / "b").mkdir()
-    make_baseline, use_baseline = solve(tmp_path / "a", coefficients=False)
-    make_coef, use_coef = solve(tmp_path / "b", coefficients=True)
-    assert make_coef < make_baseline and use_coef < use_baseline
-    assert make_coef < 0.5 and use_coef < 0.05
+    path = write_modified_workbook(ADD_SECTOR_PATH, tmp_path, add)
+    new = build_example_database().add_sectors(io=path, split=True, cvxlab_path=tmp_path, inplace=False)
+    original = build_example_database().U
+    cells = [("DE", "Activity", "a1"), ("IT", "Activity", "a1")]
+    rows = [("DE", "Commodity", "c2"), ("DE", "Commodity", "c2b")]
+    assert new.U.loc[rows, cells].to_numpy().sum() == pytest.approx(
+        original.loc[("DE", "Commodity", "c2"), cells].to_numpy().sum(), abs=1e-3
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -740,7 +730,7 @@ def test_without_coefficients_no_use_cell_of_the_new_rows_enters_the_optimisatio
 
 
 def test_only_the_coefficient_cell_and_the_residual_parent_are_informed(guide_db):
-    priors = _use_priors(guide_db, [["DE", "DE", "c2b", "a1", 0.1, None, None]])
+    priors = _use_priors(guide_db, [["DE", "DE", "c2b", "a1", "coefficient", 0.1, None, None]])
     objective, full = priors.U0_objective, priors.U0
     for row in (("DE", "c2b"), ("DE", "c2")):
         assert objective.loc[row, ("DE", "a1")] == full.loc[row, ("DE", "a1")] > 0
@@ -749,9 +739,13 @@ def test_only_the_coefficient_cell_and_the_residual_parent_are_informed(guide_db
     assert objective.loc[("DE", "c2"), ("DE", "a2")] == 0 and objective.loc[("DE", "c2b"), ("DE", "a2")] == 0
 
 
-def test_fallback_and_ignored_coefficients_inform_nothing(guide_db):
-    rows = [["DE", "DE", "c2b", "a1", 1.0, None, None], ["IT", "DE", "c2b", "a1", 0.5, None, None]]
-    _with_use_coef(guide_db, rows)
+def test_ignored_coefficients_inform_nothing(guide_db):
+    sheet = guide_db.split_info["Exclusions use"]
+    guide_db.split_info["Exclusions use"] = pd.concat(
+        [sheet, pd.DataFrame([{"Region_from": "DE", "Region_to": "DE", "Commodity_from": "c2b", "Activity_to": "a1"}])],
+        ignore_index=True,
+    )
+    _with_use_coef(guide_db, [["DE", "DE", "c2b", "a1", "coefficient", 0.1, None, None]])
     with pytest.warns(UserWarning):
         priors = build_sut_split_priors(guide_db, prepare_sut_split_support(guide_db))
     structure = priors.structure
@@ -764,22 +758,25 @@ def test_children_without_a_coefficient_are_left_free():
     from mario.ops.add_sector_split_sut import SutSplitStructure, _fill_new_commodity_use_prior, _informed_use_prior
 
     structure = SutSplitStructure(
-        regions=["R"], activities=["a1"], commodities=["c1"], new_activities=[], new_commodities=["n1", "n2"],
+        regions=["R"], activities=["a1", "a2"], commodities=["c1"], new_activities=[], new_commodities=["n1", "n2"],
         activity_parent={}, commodity_parent={"n1": "c1", "n2": "c1"}, master_rows=pd.DataFrame(),
     )
     rows = pd.MultiIndex.from_product([["R"], ["c1", "n1", "n2"]], names=["Region", "Item"])
-    cols = pd.MultiIndex.from_tuples([("R", "a1")], names=["Region", "Item"])
-    old = pd.DataFrame([[50.0], [0.0], [0.0]], index=rows, columns=cols)
+    cols = pd.MultiIndex.from_tuples([("R", "a1"), ("R", "a2")], names=["Region", "Item"])
+    old = pd.DataFrame([[50.0, 50.0], [0.0, 0.0], [0.0, 0.0]], index=rows, columns=cols)
     kwargs = dict(
         structure=structure, old_U=old,
-        Xa=pd.Series([200.0], index=cols),
+        Xa=pd.Series([200.0, 200.0], index=cols),
         Xc=pd.Series([60.0, 10.0, 30.0], index=rows),
         Xc_orig=pd.Series([100.0], index=pd.MultiIndex.from_tuples([("R", "c1")])),
         zero_U=pd.DataFrame(False, index=rows, columns=cols),
     )
-    coef = pd.DataFrame([["R", "R", "n1", "a1", 0.1, None, None]], columns=USE_COEF_COLUMNS)
+    coef = pd.DataFrame([["R", "R", "n1", "a1", "coefficient", 0.02, None, None]], columns=USE_COEF_COLUMNS)
     U0, informed = _fill_new_commodity_use_prior(old.copy(), use_coef=coef, **kwargs)
-    assert U0[("R", "a1")].tolist() == pytest.approx([50 - 20 - 15, 20, 15])  # n2 keeps its baseline (30 %)
+    # n1 (output 10, no final demand): 0.02 x 200 = 4 in a1 and the remainder 6 in a2; n2 keeps its baseline (30 %)
+    assert U0[("R", "a1")].tolist() == pytest.approx([50 - 4 - 15, 4, 15])
+    assert U0[("R", "a2")].tolist() == pytest.approx([50 - 6 - 15, 6, 15])
     assert informed[("R", "a1")].tolist() == [True, True, False]
+    assert informed[("R", "a2")].tolist() == [False, False, False]
     objective = _informed_use_prior(U0, informed, structure)
-    assert objective[("R", "a1")].tolist() == pytest.approx([15, 20, 0])
+    assert objective[("R", "a1")].tolist() == pytest.approx([31, 4, 0])

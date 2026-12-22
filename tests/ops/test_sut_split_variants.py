@@ -555,8 +555,8 @@ def test_only_input_data_gen_writes_variant_inputs(variant, tmp_path):
 
 def _use_coef_sheet():
     return pd.DataFrame(
-        [["DE", "DE", "c2b", "a1", 0.1, None, None]],
-        columns=["Region_from", "Region_to", "Commodity_from", "Activity_to", "Coefficient", "Source", "Notes"],
+        [["DE", "DE", "c2b", "a1", "Coefficient", 0.1, None, None]],
+        columns=["Region_from", "Region_to", "Commodity_from", "Activity_to", "Type", "Coefficient", "Source", "Notes"],
     )
 
 

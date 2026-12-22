@@ -60,6 +60,7 @@ ADVANCED_ADD_SECTOR_INVENTORY_SHEET_COLUMNS = {
 
 ADVANCED_ADD_SECTOR_REGIONS_CLUSTERS_SHEET = "Regions Clusters"
 ADVANCED_ADD_SECTOR_FACTORS_CLUSTERS_SHEET = "Factors Clusters"
+ADVANCED_ADD_SECTOR_ACTIVITIES_CLUSTERS_SHEET = "Activities Clusters"
 ADVANCED_ADD_SECTOR_ITEMS_CLUSTERS_SHEET = {
     SUT: "Commodities Clusters",
     IOT: "Sectors Clusters",
@@ -176,10 +177,13 @@ ADD_SECTOR_SPLIT_USE_COEF_COLUMNS = {
     "region_to": f"{_MASTER_INDEX['r']}_to",
     "commodity_from": f"{_MASTER_INDEX['c']}_from",
     "activity_to": f"{_MASTER_INDEX['a']}_to",
+    "type": "Type",
     "coefficient": "Coefficient",
     "source": "Source",
     "notes": "Notes",
 }
+# values of the "Type" column of "Use coef"
+ADD_SECTOR_SPLIT_USE_COEF_TYPES = ("Coefficient", "Share")
 
 
 ADD_SECTOR_SPLIT_FINAL_DEMAND_SHARE_SHEET = "Final dem share"

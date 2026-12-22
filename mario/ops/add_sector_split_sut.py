@@ -19,7 +19,7 @@ of the MARIO index is re-introduced by :func:`assemble_sut_split_flows`).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 import warnings
 
@@ -44,8 +44,10 @@ from mario.ops.add_sector_specs import (
     ADD_SECTOR_SPLIT_TOLERANCE_SHEET,
     ADD_SECTOR_SPLIT_USE_COEF_COLUMNS,
     ADD_SECTOR_SPLIT_USE_COEF_SHEET,
+    ADD_SECTOR_SPLIT_USE_COEF_TYPES,
     ADD_SECTOR_SPLIT_USE_EXCLUSION_COLUMNS,
     ADD_SECTOR_SPLIT_USE_EXCLUSION_SHEET,
+    ADVANCED_ADD_SECTOR_ACTIVITIES_CLUSTERS_SHEET,
     ADVANCED_ADD_SECTOR_INVENTORY_SHEET_COLUMNS as INV,
     ADVANCED_ADD_SECTOR_MASTER_SHEET_COLUMNS,
 )
@@ -54,6 +56,7 @@ from mario.ops.add_sector_specs import (
 MSC = ADVANCED_ADD_SECTOR_MASTER_SHEET_COLUMNS[SUT]
 REGION, ITEM = "Region", "Item"
 _TINY_NEGATIVE = 1e-9
+REST_NAME = "REST"
 sn = slice(None)
 
 # Variants of the SUT split: which kind of item the workbook splits.
@@ -80,6 +83,11 @@ class SutSplitStructure:
     activity_parent: dict[str, str]
     commodity_parent: dict[str, str]
     master_rows: pd.DataFrame = field(repr=False)
+    # clusters of the add-sectors workbook (name -> members)
+    region_clusters: dict = field(default_factory=dict, repr=False)
+    commodity_clusters: dict = field(default_factory=dict, repr=False)
+    activity_clusters: dict = field(default_factory=dict, repr=False)
+    factor_clusters: dict = field(default_factory=dict, repr=False)
 
     @property
     def mode(self) -> str:
@@ -146,6 +154,26 @@ def _invert_parent_map(parent_map: Mapping[str, str]) -> dict[str, list[str]]:
     for child, parent in parent_map.items():
         children.setdefault(parent, []).append(child)
     return children
+
+
+def _members(name: str, real_items, clusters: Mapping[str, list]) -> list[str]:
+    """Members of ``name``: the item itself if it is a real item, else the members of the cluster."""
+
+    if name in set(real_items):
+        return [name]
+    return list(clusters[name])
+
+
+def _check_cluster_members(clusters: Mapping[str, list], real_items, *, sheet: str, label: str) -> None:
+    """Every member of every cluster is a real item (clusters cannot be nested)."""
+
+    real = set(real_items)
+    for name, members in clusters.items():
+        bad = [member for member in members if member not in real]
+        if bad:
+            nested = [member for member in bad if member in clusters]
+            reason = "clusters cannot be nested" if nested else f"unknown {label}"
+            raise WrongInput(f"{sheet}: cluster {name!r} lists {bad} ({reason}).")
 
 
 def _is_blank(value) -> bool:
@@ -220,7 +248,12 @@ def build_sut_split_structure(instance) -> SutSplitStructure:
     if not rows:
         raise WrongInput("No sectors are marked as 'Split' in the add-sectors workbook.")
 
+    workbook = getattr(instance, "add_sectors_workbook", None)
     return SutSplitStructure(
+        region_clusters=dict(getattr(workbook, "regions_clusters", None) or {}),
+        commodity_clusters=dict(getattr(workbook, "item_clusters", None) or {}),
+        activity_clusters=dict(getattr(workbook, "activity_clusters", None) or {}),
+        factor_clusters=dict(getattr(workbook, "factors_clusters", None) or {}),
         regions=regions,
         activities=db_activities,
         commodities=db_commodities,
@@ -411,44 +444,32 @@ def prepare_sut_split_support(instance) -> SutSplitStructure:
         raise WrongInput(f"Split sheet '{ADD_SECTOR_SPLIT_SUPPLY_COEF_SHEET}' contains duplicated rows.")
     normalized[ADD_SECTOR_SPLIT_SUPPLY_COEF_SHEET] = supply.reset_index(drop=True)
 
+    # --- Activities Clusters (optional) ---------------------------------
+    activity_clusters: dict[str, list[str]] = {}
+    for name, members in structure.activity_clusters.items():
+        if name in all_activities or name == REST_NAME:
+            raise WrongInput(
+                f"Split sheet '{ADVANCED_ADD_SECTOR_ACTIVITIES_CLUSTERS_SHEET}': the cluster name {name!r} "
+                f"is also the name of an activity (or 'REST')."
+            )
+        for member in members:
+            if member in structure.activity_clusters and member not in all_activities:
+                raise WrongInput(
+                    f"Split sheet '{ADVANCED_ADD_SECTOR_ACTIVITIES_CLUSTERS_SHEET}': cluster {name!r} lists the "
+                    f"cluster {member!r} (clusters cannot be nested)."
+                )
+            if member not in all_activities:
+                raise WrongInput(
+                    f"Split sheet '{ADVANCED_ADD_SECTOR_ACTIVITIES_CLUSTERS_SHEET}': cluster {name!r} lists "
+                    f"{member!r}, which is not an activity of the split."
+                )
+        activity_clusters[name] = list(dict.fromkeys(members))
+    structure = replace(structure, activity_clusters=activity_clusters)
+
     # --- Use coefficients (optional) -----------------------------------
-    cols = ADD_SECTOR_SPLIT_USE_COEF_COLUMNS
-    use_coef = normalized.get(ADD_SECTOR_SPLIT_USE_COEF_SHEET, pd.DataFrame(columns=list(cols.values())))
-    use_coef = use_coef.dropna(how="all", subset=[cols["region_from"], cols["region_to"]]).copy()
-    use_coef = _clean_text_columns(
-        use_coef, [cols["region_from"], cols["region_to"], cols["commodity_from"], cols["activity_to"]]
+    normalized[ADD_SECTOR_SPLIT_USE_COEF_SHEET] = _normalize_use_coef(
+        normalized.get(ADD_SECTOR_SPLIT_USE_COEF_SHEET), structure
     )
-    _check_membership(
-        pd.concat([use_coef[cols["region_from"]], use_coef[cols["region_to"]]]),
-        regions,
-        sheet=ADD_SECTOR_SPLIT_USE_COEF_SHEET,
-        label="regions",
-    )
-    _check_membership(
-        use_coef[cols["commodity_from"]],
-        structure.new_commodities,
-        sheet=ADD_SECTOR_SPLIT_USE_COEF_SHEET,
-        label="commodities not marked for split",
-    )
-    new_activities_listed = sorted(set(use_coef[cols["activity_to"]]).intersection(structure.new_activities))
-    if new_activities_listed:
-        raise WrongInput(
-            f"Split sheet '{ADD_SECTOR_SPLIT_USE_COEF_SHEET}' lists new activities "
-            f"{new_activities_listed}: their use must be defined in the activity inventory sheets."
-        )
-    _check_membership(
-        use_coef[cols["activity_to"]],
-        structure.activities,
-        sheet=ADD_SECTOR_SPLIT_USE_COEF_SHEET,
-        label="activities",
-    )
-    use_coef[cols["coefficient"]] = _numeric(use_coef, cols["coefficient"], ADD_SECTOR_SPLIT_USE_COEF_SHEET)
-    if (use_coef[cols["coefficient"]] < 0).any():
-        raise WrongInput("Split use coefficients cannot be negative.")
-    key = [cols["region_from"], cols["region_to"], cols["commodity_from"], cols["activity_to"]]
-    if use_coef.duplicated(subset=key).any():
-        raise WrongInput(f"Split sheet '{ADD_SECTOR_SPLIT_USE_COEF_SHEET}' contains duplicated rows.")
-    normalized[ADD_SECTOR_SPLIT_USE_COEF_SHEET] = use_coef.reset_index(drop=True)
 
     # --- Final demand shares -------------------------------------------
     cols = ADD_SECTOR_SPLIT_FINAL_DEMAND_SHARE_COLUMNS
@@ -572,6 +593,168 @@ def prepare_sut_split_support(instance) -> SutSplitStructure:
     return structure
 
 
+def _normalize_use_coef(use_coef: pd.DataFrame | None, structure: SutSplitStructure) -> pd.DataFrame:
+    """Validate the ``Use coef`` sheet and expand a ``Region_from`` cluster into its member regions.
+
+    ``Type`` says what ``Coefficient`` is: a *coefficient* (per unit of output of the activities of
+    the row) or a *share* (of the intermediate use of the new commodity). ``Region_to`` and
+    ``Activity_to`` may name a cluster for either type. An ``Activity_to = REST`` row (no
+    ``Region_to``, ``Type`` or ``Coefficient``) marks the rest of the row as informed.
+    """
+
+    sheet = ADD_SECTOR_SPLIT_USE_COEF_SHEET
+    cols = ADD_SECTOR_SPLIT_USE_COEF_COLUMNS
+    r_from, r_to, comm, act, kind, coef = (
+        cols["region_from"], cols["region_to"], cols["commodity_from"], cols["activity_to"], cols["type"],
+        cols["coefficient"],
+    )
+    frame = pd.DataFrame(columns=list(cols.values())) if use_coef is None else use_coef.copy()
+    for column in cols.values():
+        if column not in frame.columns:
+            frame[column] = None
+    frame["__row__"] = np.asarray(frame.index, dtype=int) + 2
+    frame = _clean_text_columns(frame, [r_from, r_to, comm, act, kind])
+    frame[kind] = frame[kind].str.lower()
+    blank_coef = frame[coef].map(_is_blank)
+    fully_blank = (frame[[r_from, r_to, comm, act, kind]] == "").all(axis=1) & blank_coef
+    frame = frame[~fully_blank].copy()
+    blank_coef = frame[coef].map(_is_blank)
+    if frame.empty:
+        return frame.drop(columns="__row__").reset_index(drop=True)
+
+    is_rest = frame[act] == REST_NAME
+    required = pd.DataFrame(
+        {
+            r_from: frame[r_from] == "",
+            comm: frame[comm] == "",
+            act: frame[act] == "",
+            r_to: (frame[r_to] == "") & ~is_rest,
+            kind: (frame[kind] == "") & ~is_rest,
+            coef: blank_coef & ~is_rest,
+        }
+    )
+    partly = required.any(axis=1)
+    if partly.any():
+        raise WrongInput(
+            f"Split sheet '{sheet}': rows {frame.loc[partly, '__row__'].tolist()} are partly blank. Fill "
+            f"'{r_from}', '{r_to}', '{comm}', '{act}', '{kind}' and '{coef}' (or leave the whole row empty)."
+        )
+    bad_rest = is_rest & ((frame[r_to] != "") | (frame[kind] != "") | ~blank_coef)
+    if bad_rest.any():
+        raise WrongInput(
+            f"Split sheet '{sheet}': rows {frame.loc[bad_rest, '__row__'].tolist()} are 'REST' rows, which "
+            f"take no '{r_to}', no '{kind}' and no '{coef}'."
+        )
+    bad_kind = ~is_rest & ~frame[kind].isin([t.lower() for t in ADD_SECTOR_SPLIT_USE_COEF_TYPES])
+    if bad_kind.any():
+        raise WrongInput(
+            f"Split sheet '{sheet}': rows {frame.loc[bad_kind, '__row__'].tolist()} have an unknown '{kind}' "
+            f"{sorted(set(frame.loc[bad_kind, kind]))}; use one of {list(ADD_SECTOR_SPLIT_USE_COEF_TYPES)}."
+        )
+    numeric = pd.to_numeric(frame[coef], errors="coerce")
+    if (numeric.isna() & ~blank_coef).any():
+        raise WrongInput(f"Invalid numeric values found in column '{coef}' of split sheet '{sheet}'.")
+    frame[coef] = numeric.astype(float)
+
+    region_names = set(structure.regions) | set(structure.region_clusters)
+    _check_membership(
+        pd.concat([frame[r_from], frame.loc[~is_rest, r_to]]), region_names, sheet=sheet, label="regions"
+    )
+    _check_membership(
+        frame[comm], structure.new_commodities, sheet=sheet, label="commodities not marked for split"
+    )
+    listed_new = sorted(set(frame[act]).intersection(structure.new_activities))
+    if listed_new:
+        raise WrongInput(
+            f"Split sheet '{sheet}' lists new activities {listed_new}: their use must be defined in the "
+            f"activity inventory sheets."
+        )
+    _check_membership(
+        frame.loc[~is_rest, act],
+        set(structure.activities) | set(structure.activity_clusters),
+        sheet=sheet,
+        label="activities",
+    )
+    if (frame[coef] < 0).any():
+        raise WrongInput("Split use coefficients cannot be negative.")
+
+    # clusters in use: members must be regions / plain existing activities
+    used_regions = {name for name in set(frame[r_from]) | set(frame.loc[~is_rest, r_to]) if name in structure.region_clusters}
+    _check_cluster_members(
+        {name: structure.region_clusters[name] for name in used_regions}, structure.regions, sheet=sheet, label="regions"
+    )
+    parents_and_new = set(structure.parent_activities) | set(structure.new_activities)
+    for name in set(frame.loc[~is_rest, act]):
+        if name in structure.activity_clusters:
+            clash = sorted(parents_and_new.intersection(structure.activity_clusters[name]))
+            if clash:
+                raise WrongInput(
+                    f"Split sheet '{sheet}': the cluster {name!r} contains parent or new activities {clash}; "
+                    f"only stable activities can be in a cluster used by this sheet."
+                )
+
+    # expand Region_from clusters, one row per member region
+    records = []
+    for record in frame.to_dict("records"):
+        for region in _members(record[r_from], structure.regions, structure.region_clusters):
+            records.append({**record, r_from: region})
+    frame = pd.DataFrame(records)
+    is_rest = frame[act] == REST_NAME
+    key = [r_from, r_to, comm, act]
+    duplicated = frame.duplicated(subset=key, keep=False)
+    if duplicated.any():
+        raise WrongInput(
+            f"Split sheet '{sheet}' contains duplicated rows (sheet rows {sorted(set(frame.loc[duplicated, '__row__']))}); "
+            f"a row with a '{r_from}' cluster is repeated for every member region."
+        )
+
+    is_share = frame[kind] == "share"
+    share_on_parent = is_share & frame[act].isin(structure.parent_activities)
+    if share_on_parent.any():
+        raise WrongInput(
+            f"Split sheet '{sheet}': rows {sorted(set(frame.loc[share_on_parent, '__row__']))} give a share to a "
+            f"parent activity; use a coefficient (per unit of the output left to the parent activity)."
+        )
+
+    # overlaps between the rows of the same row of Use, shares in (0, 1]
+    cells: dict[int, set] = {}
+    for position, record in frame.iterrows():
+        if record[act] == REST_NAME:
+            continue
+        regions_to = _members(record[r_to], structure.regions, structure.region_clusters)
+        activities_to = _members(record[act], structure.activities, structure.activity_clusters)
+        cells[position] = {(r, a) for r in regions_to for a in activities_to}
+    for _, group in frame.groupby([r_from, comm]):
+        shares_total = 0.0
+        members = [p for p in group.index if p in cells]
+        for i, first in enumerate(members):
+            for second in members[i + 1:]:
+                if not cells[first] & cells[second]:
+                    continue
+                raise WrongInput(
+                    f"Split sheet '{sheet}': rows {int(frame.at[first, '__row__'])} and "
+                    f"{int(frame.at[second, '__row__'])} cover the same cells of "
+                    f"({frame.at[first, r_from]}, {frame.at[first, comm]}); a cell cannot be in two rows."
+                )
+        for position in members:
+            if not is_share[position]:
+                continue
+            share = float(frame.at[position, coef])
+            if share <= 0 or share > 1:
+                raise WrongInput(
+                    f"Split sheet '{sheet}': row {int(frame.at[position, '__row__'])} is a share and should be "
+                    f"in (0, 1]; use 'Exclusions use' for a zero share."
+                )
+            shares_total += share
+        if shares_total > 1 + 1e-9:
+            first = group.iloc[0]
+            raise WrongInput(
+                f"Split sheet '{sheet}': the shares of ({first[r_from]}, {first[comm]}) add up to "
+                f"{shares_total:.6g}, more than 1."
+            )
+    return frame.drop(columns="__row__").reset_index(drop=True)
+
+
 def _convert_total_output_units(instance, structure: SutSplitStructure, outputs: pd.DataFrame) -> pd.DataFrame:
     """Convert ``Total outputs`` quantities to the database unit of the parent item."""
 
@@ -612,6 +795,10 @@ class _ActivityInventory:
     use: pd.Series  # (Region, Item) -> coefficient, commodities consumed per unit of output
     factors: pd.Series  # factor -> coefficient
     satellites: pd.Series  # satellite account -> coefficient
+    # rows naming a region and/or commodity cluster, and a factor cluster: (region, item, coefficient)
+    # and (cluster, coefficient). They are spread over their members by ``_resolve_inventory_clusters``.
+    use_clusters: list = field(default_factory=list)
+    factor_clusters: list = field(default_factory=list)
 
 
 def _inventory_frame(instance, row) -> pd.DataFrame:
@@ -646,18 +833,69 @@ def _read_activity_inventory(instance, structure: SutSplitStructure, row) -> _Ac
             f"Use {sorted(allowed)}."
         )
 
+    sheet = str(row.inventory)
     commodities = frame[frame[INV["item_type"]] == MI["c"]]
-    _check_membership(commodities[INV["db_item"]], structure.all_commodities, sheet=str(row.inventory), label="commodities")
+    _check_membership(
+        commodities[INV["db_item"]],
+        set(structure.all_commodities) | set(structure.commodity_clusters),
+        sheet=sheet,
+        label="commodities",
+    )
     if (commodities[INV["db_region"]] == "").any():
         raise WrongInput(f"Inventory sheet {row.inventory!r}: commodity rows need a '{INV['db_region']}'.")
-    _check_membership(commodities[INV["db_region"]], structure.regions, sheet=str(row.inventory), label="regions")
-    use = commodities.groupby([INV["db_region"], INV["db_item"]])[INV["quantity"]].sum()
+    _check_membership(
+        commodities[INV["db_region"]],
+        set(structure.regions) | set(structure.region_clusters),
+        sheet=sheet,
+        label="regions",
+    )
+    is_cluster = ~(
+        commodities[INV["db_region"]].isin(structure.regions) & commodities[INV["db_item"]].isin(structure.all_commodities)
+    )
+    plain = commodities[~is_cluster]
+    use = plain.groupby([INV["db_region"], INV["db_item"]])[INV["quantity"]].sum()
     use.index.names = [REGION, ITEM]
+    use_clusters = [
+        (region, item, float(quantity))
+        for region, item, quantity in zip(
+            commodities.loc[is_cluster, INV["db_region"]],
+            commodities.loc[is_cluster, INV["db_item"]],
+            commodities.loc[is_cluster, INV["quantity"]],
+        )
+    ]
+    stable_commodities = set(structure.stable_commodities)
+    for region, item, _ in use_clusters:
+        for name, clusters, allowed, label in (
+            (region, structure.region_clusters, structure.regions, "regions"),
+            (item, structure.commodity_clusters, structure.all_commodities, "commodities"),
+        ):
+            bad = [member for member in clusters.get(name, []) if member not in set(allowed)]
+            if bad:
+                raise WrongInput(f"Inventory sheet {row.inventory!r}: cluster {name!r} lists unknown {label} {bad}.")
+        clash = [m for m in structure.commodity_clusters.get(item, []) if m not in stable_commodities]
+        if clash:
+            raise WrongInput(
+                f"Inventory sheet {row.inventory!r}: the cluster {item!r} contains parent or new commodities "
+                f"{clash}; list them explicitly instead of through a cluster."
+            )
 
     factors = frame[frame[INV["item_type"]] == MI["f"]]
+    factor_names = set(instance.get_index(MI["f"]))
     _check_membership(
-        factors[INV["db_item"]], instance.get_index(MI["f"]), sheet=str(row.inventory), label="factors of production"
+        factors[INV["db_item"]],
+        factor_names | set(structure.factor_clusters),
+        sheet=sheet,
+        label="factors of production",
     )
+    factor_is_cluster = ~factors[INV["db_item"]].isin(factor_names)
+    factor_clusters = list(
+        zip(factors.loc[factor_is_cluster, INV["db_item"]], factors.loc[factor_is_cluster, INV["quantity"]].astype(float))
+    )
+    for name, _ in factor_clusters:
+        bad = [member for member in structure.factor_clusters[name] if member not in factor_names]
+        if bad:
+            raise WrongInput(f"Inventory sheet {row.inventory!r}: cluster {name!r} lists unknown factors {bad}.")
+    factors = factors[~factor_is_cluster]
     satellites = frame[frame[INV["item_type"]] == MI["k"]]
     _check_membership(
         satellites[INV["db_item"]], instance.get_index(MI["k"]), sheet=str(row.inventory), label="satellite accounts"
@@ -666,7 +904,93 @@ def _read_activity_inventory(instance, structure: SutSplitStructure, row) -> _Ac
         use=use,
         factors=factors.groupby(INV["db_item"])[INV["quantity"]].sum(),
         satellites=satellites.groupby(INV["db_item"])[INV["quantity"]].sum(),
+        use_clusters=use_clusters,
+        factor_clusters=factor_clusters,
     )
+
+
+def _resolve_inventory_clusters(
+    inventory: _ActivityInventory,
+    row,
+    structure: SutSplitStructure,
+    *,
+    old_U: pd.DataFrame,
+    old_V: pd.DataFrame,
+    zero_U: pd.DataFrame,
+) -> None:
+    """Spread the cluster rows of an activity inventory over their members (in place).
+
+    The weights are the original column of the parent activity: ``U_old`` for region/commodity
+    clusters and ``V_old`` for factor clusters. Cells of the new activity known to be zero get no
+    weight; if all of them are, the amount is dropped with a warning.
+    """
+
+    sheet = str(row.inventory)
+    parent_column = (row.region, structure.activity_parent[row.item])
+    new_column = (row.region, row.item)
+
+    claimed = {(r, c) for r, c in inventory.use.index}
+    spread: dict[tuple, float] = {}
+    for region, item, quantity in inventory.use_clusters:
+        cells = [
+            (r, c)
+            for r in _members(region, structure.regions, structure.region_clusters)
+            for c in _members(item, structure.all_commodities, structure.commodity_clusters)
+        ]
+        overlap = sorted(claimed.intersection(cells))
+        if overlap:
+            raise WrongInput(
+                f"Inventory sheet {sheet!r}: the row ({region}, {item}) overlaps other rows on {overlap[:3]}."
+            )
+        claimed.update(cells)
+        weights = old_U.reindex(index=pd.MultiIndex.from_tuples(cells), columns=[parent_column]).fillna(0.0).iloc[:, 0].to_numpy()
+        if weights.sum() <= 0:
+            raise WrongInput(
+                f"Inventory sheet {sheet!r}: the row ({region}, {item}) cannot be spread, the parent activity "
+                f"{parent_column[1]!r} does not use any of its members in region {parent_column[0]!r}."
+            )
+        masked = zero_U.reindex(index=pd.MultiIndex.from_tuples(cells), columns=[new_column]).fillna(True).iloc[:, 0].to_numpy(dtype=bool)
+        weights = np.where(masked, 0.0, weights)
+        if weights.sum() <= 0:
+            warnings.warn(
+                f"Inventory sheet {sheet!r}: every cell of the row ({region}, {item}) is known to be zero; "
+                f"its coefficient {quantity:.6g} is dropped."
+            )
+            continue
+        for cell, weight in zip(cells, weights / weights.sum()):
+            if weight > 0:
+                spread[cell] = spread.get(cell, 0.0) + quantity * float(weight)
+    if spread:
+        extra = pd.Series(spread)
+        extra.index = pd.MultiIndex.from_tuples(extra.index, names=[REGION, ITEM])
+        inventory.use = inventory.use.add(extra, fill_value=0.0)
+    inventory.use_clusters = []
+
+    if inventory.factor_clusters:
+        factors = inventory.factors.copy()
+        claimed_factors = set(factors.index)
+        spread_factors: dict[str, float] = {}
+        for name, quantity in inventory.factor_clusters:
+            members = list(dict.fromkeys(structure.factor_clusters[name]))
+            overlap = sorted(claimed_factors.intersection(members))
+            if overlap:
+                raise WrongInput(f"Inventory sheet {sheet!r}: the factor row {name!r} overlaps other rows on {overlap}.")
+            claimed_factors.update(members)
+            weights = old_V.reindex(index=members, columns=[parent_column]).fillna(0.0).iloc[:, 0].to_numpy()
+            if (weights > 0).any() and (weights < 0).any():
+                raise WrongInput(
+                    f"Inventory sheet {sheet!r}: the factors of {name!r} have values of mixed sign in the parent "
+                    f"activity, the row cannot be spread."
+                )
+            if weights.sum() == 0:
+                raise WrongInput(
+                    f"Inventory sheet {sheet!r}: the factor row {name!r} cannot be spread, the parent activity "
+                    f"{parent_column[1]!r} has no value in any of its members in region {parent_column[0]!r}."
+                )
+            for member, weight in zip(members, weights / weights.sum()):
+                spread_factors[member] = spread_factors.get(member, 0.0) + float(quantity) * float(weight)
+        inventory.factors = factors.add(pd.Series(spread_factors), fill_value=0.0)
+        inventory.factor_clusters = []
 
 
 def _read_commodity_inventory(instance, structure: SutSplitStructure, row) -> pd.Series:
@@ -836,6 +1160,125 @@ def _warn_groups(message: str, groups: list) -> None:
         warnings.warn(f"{message} ({len(groups)} cells, first: {shown}{' ...' if len(groups) > 5 else ''}).")
 
 
+def _use_coef_groups(use_coef, structure: SutSplitStructure, col_pos: dict) -> dict:
+    """Group the normalised ``Use coef`` rows by ``(Region_from, new commodity)``.
+
+    Every entry is ``{"kind": "coef" | "share" | "rest", "columns": [...], "value": float, "label": str}``:
+    the ``Type`` of the row (``coefficient`` or ``share``), or a *rest* marker if ``Activity_to`` is
+    ``REST``. ``columns`` are all the cells of the row (every region x activity of its clusters).
+    """
+
+    groups: dict[tuple, list[dict]] = {}
+    if use_coef is None or use_coef.empty:
+        return groups
+    uc = ADD_SECTOR_SPLIT_USE_COEF_COLUMNS
+    for r_from, r_to, commodity, activity, kind, value in zip(
+        use_coef[uc["region_from"]],
+        use_coef[uc["region_to"]],
+        use_coef[uc["commodity_from"]],
+        use_coef[uc["activity_to"]],
+        use_coef[uc["type"]],
+        use_coef[uc["coefficient"]],
+    ):
+        if activity == REST_NAME:
+            entry = {"kind": "rest", "columns": [], "value": 0.0, "label": "REST"}
+        else:
+            regions_to = _members(r_to, structure.regions, structure.region_clusters)
+            activities_to = _members(activity, structure.activities, structure.activity_clusters)
+            entry = {
+                "kind": "share" if str(kind).strip().lower() == "share" else "coef",
+                "columns": [col_pos[(r, a)] for r in regions_to for a in activities_to if (r, a) in col_pos],
+                "value": float(value),
+                "label": f"{r_to}/{activity}",
+            }
+        groups.setdefault((r_from, commodity), []).append(entry)
+    return groups
+
+
+_ROW_TOLERANCE = 1e-9
+
+
+def _build_new_commodity_row(
+    *,
+    row: np.ndarray,
+    groups: list[dict],
+    output: float,
+    final_demand: float,
+    new_columns: np.ndarray,
+    parent_column: np.ndarray,
+    stable: np.ndarray,
+    old_parent: np.ndarray,
+    zero_child: np.ndarray,
+    xa: np.ndarray,
+    label: tuple,
+    events: dict,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Row of one new commodity (one ``Region_from``) built from its ``Use coef`` rows.
+
+    ``row`` holds the baseline of the row; its new-activity cells come from the inventories and
+    are kept, as are the parent-activity cells without a coefficient. Coefficients
+    (``coefficient x Xa``) and shares (``share x Xc``) are placed next, spread over their cells by
+    the original row of the parent commodity; what is left of ``Xc`` once the final demand and the
+    cells already built are taken out is spread the same way over the remaining stable cells.
+    Returns the new row and the informed cells.
+    """
+
+    new = np.where(stable, 0.0, row)
+    named = np.zeros(row.shape, dtype=bool)
+    informed = np.zeros(row.shape, dtype=bool)
+    explicit_rest = False
+    for group in groups:
+        if group["kind"] == "rest":
+            explicit_rest = True
+            continue
+        columns = np.asarray(group["columns"], dtype=int)
+        if group["kind"] == "coef" and len(columns) == 1 and parent_column[columns[0]]:
+            (column,) = columns
+            if zero_child[column]:
+                events["ignored"].append((label, group["label"]))
+                continue
+            new[column] = group["value"] * xa[column]
+            informed[column] = True
+            continue
+        named[columns] = True
+        cells = columns[stable[columns] & ~zero_child[columns]]
+        if group["kind"] == "coef" and len(columns) == 1 and len(cells) == 1:
+            new[cells] += group["value"] * xa[cells]
+            informed[cells] = True
+            continue
+        if group["kind"] == "coef" and len(columns) == 1:
+            events["ignored"].append((label, group["label"]))
+            continue
+        amount = group["value"] * (float(xa[columns].sum()) if group["kind"] == "coef" else output)
+        weights = old_parent[cells]
+        if weights.sum() <= 0:
+            events["zero_capacity"].append((label, group["label"]))
+            continue
+        new[cells] += amount * weights / weights.sum()
+        informed[cells] = weights > 0
+
+    built = float(new[stable | parent_column].sum() + new[new_columns].sum())
+    remainder = output - final_demand - built
+    tolerance = _ROW_TOLERANCE * max(1.0, output)
+    if remainder < -tolerance:
+        raise WrongInput(
+            f"Split sheet '{ADD_SECTOR_SPLIT_USE_COEF_SHEET}': the use of {label} already exceeds its total output "
+            f"{output:.6g}: final demand {final_demand:.6g}, new activities {float(new[new_columns].sum()):.6g}, "
+            f"parent activities {float(new[parent_column].sum()):.6g}, coefficients and shares of the stable "
+            f"activities {float(new[stable].sum()):.6g}."
+        )
+    if remainder > tolerance:
+        free = stable & ~named & ~zero_child
+        weights = np.where(free, old_parent, 0.0)
+        if weights.sum() > 0:
+            new += remainder * weights / weights.sum()
+            if explicit_rest:
+                informed |= weights > 0
+        else:
+            events["unplaced"].append((label, round(remainder, 6)))
+    return new, informed
+
+
 def _fill_new_commodity_use_prior(
     U0: pd.DataFrame,
     *,
@@ -846,6 +1289,7 @@ def _fill_new_commodity_use_prior(
     Xc_orig: pd.Series,
     zero_U: pd.DataFrame,
     use_coef: pd.DataFrame | None,
+    final_demand: pd.Series | None = None,
 ) -> pd.DataFrame:
     """Prior for the parent&new commodity rows of ``U0`` (stable and parent activity columns).
 
@@ -853,16 +1297,26 @@ def _fill_new_commodity_use_prior(
     cell is split between the residual parent and its new commodities. The amount to split is
     the original cell for a stable column and, for a parent column, what the new activities
     leave of it once their (inventory) use of ``p`` and of the new commodities is taken out, so
-    that the whole block adds up to the original cell. The baseline splits it proportionally to
+    that the whole block adds up to the original cell. The *baseline* splits it proportionally to
     the commodity outputs (``Xc_orig`` is the output of the parent before the split); cells known
     to be zero (``zero_U``) get nothing and their share goes to the other cells of the group.
-    A ``Use coef`` coefficient replaces the baseline of a new commodity with
-    ``coefficient x Xa[column]`` and the parent takes the remainder; if that remainder is
-    negative the whole group goes back to the baseline.
 
-    Returns the prior and a boolean frame flagging the *informed* cells: the new-commodity cells
-    given by an accepted coefficient and the residual parent cell of that group. Every other cell
-    is only a baseline guess.
+    A new commodity without coefficients or shares in ``Use coef`` keeps the baseline. Otherwise
+    its row (one ``Region_from``) is built in this order:
+
+    1. the new-activity cells (from the inventories) and the parent-activity cells (baseline, or
+       ``coefficient x Xa`` with the output left to the parent activity) are kept;
+    2. coefficients give ``coefficient x Xa`` (the summed output of a cluster), shares give
+       ``share x Xc`` of the new commodity; both are spread over the stable cells of the row in
+       proportion to the original row of the parent commodity;
+    3. what is left of ``Xc`` once the final demand (``final_demand``) and the cells above are
+       taken out is spread the same way over the stable cells not named in ``Use coef``. A negative
+       remainder is an error; a remainder without cells to take it is left out with a warning.
+
+    The residual parent commodity takes what is left of each original cell (clipped to zero with
+    a warning). Returns the prior and a boolean frame flagging the *informed* cells: the cells
+    given by a coefficient or a share (the remainder too with an explicit ``REST`` row) and the
+    residual parent cell of those columns. Every other cell is only a baseline guess.
     """
 
     if not structure.new_commodities:
@@ -876,6 +1330,9 @@ def _fill_new_commodity_use_prior(
     col_pos = {col: i for i, col in enumerate(cols_index)}
     categories = [structure.activity_category(col[1]) for col in cols_index]
     plain = np.array([category != "new" for category in categories], dtype=bool)
+    stable = np.array([category == "stable" for category in categories], dtype=bool)
+    is_parent = np.array([category == "parent" for category in categories], dtype=bool)
+    is_new = ~plain
     plain_idx = np.flatnonzero(plain)
     # parent columns: the columns of their new activities (same region)
     parent_columns = {
@@ -884,22 +1341,11 @@ def _fill_new_commodity_use_prior(
         if categories[i] == "parent"
     }
 
-    coefficients: dict[tuple, dict[int, float]] = {}
-    if use_coef is not None and not use_coef.empty:
-        uc = ADD_SECTOR_SPLIT_USE_COEF_COLUMNS
-        for r_from, r_to, commodity, activity, coefficient in zip(
-            use_coef[uc["region_from"]],
-            use_coef[uc["region_to"]],
-            use_coef[uc["commodity_from"]],
-            use_coef[uc["activity_to"]],
-            use_coef[uc["coefficient"]],
-        ):
-            column = col_pos.get((r_to, activity))
-            if column is not None:
-                coefficients.setdefault((r_from, commodity), {})[column] = float(coefficient)
+    coefficient_groups = _use_coef_groups(use_coef, structure, col_pos)
 
     informed = np.zeros(values.shape, dtype=bool)
-    negative_budget, lost, fallback, masked_coef, masked_parent = [], [], [], [], []
+    negative_budget, lost, negative_parent = [], [], []
+    events = {"ignored": [], "zero_capacity": [], "unplaced": []}
     for parent in structure.parent_commodities:
         children = structure.commodity_children[parent]
         for region in structure.regions:
@@ -927,36 +1373,35 @@ def _fill_new_commodity_use_prior(
             for column in np.flatnonzero(plain & (total == 0) & (np.abs(budget) > tolerance)):
                 lost.append((parent, region, cols_index[column]))
 
-            coef_columns = sorted(
-                {c for child in children for c in coefficients.get((region, child), {}) if plain[c]}
-            )
-            for column in coef_columns:
-                label = (parent, region, cols_index[column])
-                if (parent, region, cols_index[column]) in negative_budget:
-                    continue
-                new = allocation[:, column].copy()
-                applied = []
-                for k, child in enumerate(children, start=1):
-                    coefficient = coefficients.get((region, child), {}).get(column)
-                    if coefficient is None:
-                        continue
-                    if zero[crows[k - 1], column]:
-                        masked_coef.append((child, region, cols_index[column]))
-                        continue
-                    new[k] = coefficient * xa[column]
-                    applied.append(crows[k - 1])
-                if not applied:
-                    continue
-                if zero[prow, column]:
-                    masked_parent.append(label)
-                    continue
-                residual = budget[column] - new[1:].sum()
-                if residual < -tolerance[column]:
-                    fallback.append(label)
-                    continue
-                new[0] = max(residual, 0.0)
-                allocation[:, column] = new
-                informed[applied + [prow], column] = True
+            baseline_children = allocation[1:].copy()
+            for k, child in enumerate(children):
+                groups = coefficient_groups.get((region, child), [])
+                if not any(g["kind"] != "rest" for g in groups):
+                    continue  # no coefficient nor share: the baseline is kept
+                row = values[crows[k]].copy()
+                row[plain_idx] = allocation[1 + k, plain_idx]
+                new_row, flagged = _build_new_commodity_row(
+                    row=row,
+                    groups=groups,
+                    output=float(Xc[(region, child)]),
+                    final_demand=float(final_demand.get((region, child), 0.0)) if final_demand is not None else 0.0,
+                    new_columns=is_new,
+                    parent_column=is_parent,
+                    stable=stable,
+                    old_parent=old[prow],
+                    zero_child=zero[crows[k]],
+                    xa=xa,
+                    label=(child, region),
+                    events=events,
+                )
+                allocation[1 + k, plain_idx] = new_row[plain_idx]
+                informed[crows[k], :] |= flagged & plain
+                informed[prow, :] |= flagged & plain
+            # the residual parent commodity takes what is left of each cell
+            allocation[0] += baseline_children.sum(axis=0) - allocation[1:].sum(axis=0)
+            for column in np.flatnonzero(plain & (allocation[0] < -tolerance)):
+                negative_parent.append((parent, region, cols_index[column]))
+            allocation[0] = np.maximum(allocation[0], 0.0)
             values[np.ix_(group, plain_idx)] = allocation[:, plain_idx]
 
     _warn_groups(
@@ -965,18 +1410,24 @@ def _fill_new_commodity_use_prior(
         negative_budget,
     )
     _warn_groups(
-        "Use prior of the new commodities: coefficients of 'Use coef' would make the residual parent negative; "
-        "the baseline split by output is used instead",
-        fallback,
+        "Use prior of the new commodities: the new commodities use more than the original parent cell; the "
+        "residual parent commodity is set to zero",
+        negative_parent,
     )
     _warn_groups(
-        "Use prior of the new commodities: coefficients of 'Use coef' on cells known to be zero are ignored",
-        masked_coef,
+        "Use prior of the new commodities: 'Use coef' rows on cells known to be zero are ignored",
+        events["ignored"],
     )
     _warn_groups(
-        "Use prior of the new commodities: coefficients of 'Use coef' are ignored where the residual parent "
-        "cell is known to be zero",
-        masked_parent,
+        "Use prior of the new commodities: a row of 'Use coef' has no cell to take its amount (its original "
+        "parent cells are zero or known to be zero); the amount is dropped",
+        events["zero_capacity"],
+    )
+    _warn_groups(
+        "Use prior of the new commodities: what is left of the total output of the new commodity has no "
+        "stable cell to go to (every stable cell is named in 'Use coef', zero or known to be zero); the row "
+        "adds up to less than its output",
+        events["unplaced"],
     )
     _warn_groups(
         "Use prior of the new commodities: every cell of the group is known to be zero, the original flow is lost",
@@ -1058,7 +1509,6 @@ def build_sut_split_priors(
             if row.kind == "activity"
             else _read_commodity_inventory(instance, structure, row)
         )
-        _warn_if_not_unitary(row, inventories[key])
 
     zero_U = _structural_zero_mask(
         Uold,
@@ -1074,9 +1524,55 @@ def build_sut_split_priors(
         row_keys=(uc["region_from"], uc["commodity_from"]),
         col_keys=(uc["region_to"], uc["activity_to"]),
     )
+    old_V_inventories = Vold.reindex(columns=act_index).fillna(0.0)
+    old_U_inventories = Uold.reindex(index=com_index, columns=act_index).fillna(0.0)
+    for row in structure.master_rows.itertuples():
+        inventory = inventories[(row.kind, row.item, row.region)]
+        if row.kind == "activity":
+            _resolve_inventory_clusters(
+                inventory, row, structure, old_U=old_U_inventories, old_V=old_V_inventories, zero_U=zero_U
+            )
+        _warn_if_not_unitary(row, inventory)
+    # --- Y0 (before U0: the rows of the new commodities in U0 need their final demand) ----
+    Y0 = None
+    if mode != MODE_ACTIVITIES:
+        Y0 = Yold.reindex(index=com_index).fillna(0.0)
+        fd = ADD_SECTOR_SPLIT_FINAL_DEMAND_SHARE_COLUMNS
+        shares_sheet = split_info[ADD_SECTOR_SPLIT_FINAL_DEMAND_SHARE_SHEET]
+        share_lookup = {
+            (r_from, r_to, commodity, category): float(share)
+            for r_from, r_to, commodity, category, share in zip(
+                shares_sheet[fd["region_from"]],
+                shares_sheet[fd["region_to"]],
+                shares_sheet[fd["commodity"]],
+                shares_sheet[fd["consumption_category"]],
+                shares_sheet[fd["share"]],
+            )
+        }
+        missing_shares = set()
+        for child, parent in structure.commodity_parent.items():
+            for region in regions:
+                parent_row = Yold.loc[(region, parent)]
+                new_row = pd.Series(0.0, index=Y0.columns)
+                for column in Y0.columns:
+                    share = share_lookup.get((region, column[0], child, column[1]))
+                    if share is None:
+                        missing_shares.add((region, column[0], child, column[1]))
+                        share = 0.0
+                    new_row[column] = float(parent_row[column]) * share
+                Y0.loc[(region, child)] = new_row.to_numpy()
+                Y0.loc[(region, parent)] = Y0.loc[(region, parent)].to_numpy() - new_row.to_numpy()
+        if missing_shares:
+            warnings.warn(
+                f"Split sheet '{ADD_SECTOR_SPLIT_FINAL_DEMAND_SHARE_SHEET}' has no share for "
+                f"(Region_from, Region_to, Commodity, Consumption category) = {sorted(missing_shares)[:5]}"
+                f"{' ...' if len(missing_shares) > 5 else ''}; a share of 0 is assumed."
+            )
+
     use_coef = split_info.get(ADD_SECTOR_SPLIT_USE_COEF_SHEET)
     new_use_prior = dict(
-        structure=structure, Xa=Xa, Xc=Xc, Xc_orig=original.Xc, zero_U=zero_U, use_coef=use_coef
+        structure=structure, Xa=Xa, Xc=Xc, Xc_orig=original.Xc, zero_U=zero_U, use_coef=use_coef,
+        final_demand=Y0.sum(axis=1) if Y0 is not None else None,
     )
 
     # --- U0 and V0 ---------------------------------------------------------
@@ -1168,42 +1664,6 @@ def build_sut_split_priors(
                     remainder = total - (block.to_numpy().sum() - float(block.iloc[0, 0]))
                     M0.loc[(region_a, parent_a), (region_c, parent_c)] = remainder
     M0 = _warn_and_clip(M0, "M0")
-
-    # --- Y0 ------------------------------------------------------------------
-    Y0 = None
-    if mode != MODE_ACTIVITIES:
-        Y0 = Yold.reindex(index=com_index).fillna(0.0)
-        fd = ADD_SECTOR_SPLIT_FINAL_DEMAND_SHARE_COLUMNS
-        shares_sheet = split_info[ADD_SECTOR_SPLIT_FINAL_DEMAND_SHARE_SHEET]
-        share_lookup = {
-            (r_from, r_to, commodity, category): float(share)
-            for r_from, r_to, commodity, category, share in zip(
-                shares_sheet[fd["region_from"]],
-                shares_sheet[fd["region_to"]],
-                shares_sheet[fd["commodity"]],
-                shares_sheet[fd["consumption_category"]],
-                shares_sheet[fd["share"]],
-            )
-        }
-        missing_shares = set()
-        for child, parent in structure.commodity_parent.items():
-            for region in regions:
-                parent_row = Yold.loc[(region, parent)]
-                new_row = pd.Series(0.0, index=Y0.columns)
-                for column in Y0.columns:
-                    share = share_lookup.get((region, column[0], child, column[1]))
-                    if share is None:
-                        missing_shares.add((region, column[0], child, column[1]))
-                        share = 0.0
-                    new_row[column] = float(parent_row[column]) * share
-                Y0.loc[(region, child)] = new_row.to_numpy()
-                Y0.loc[(region, parent)] = Y0.loc[(region, parent)].to_numpy() - new_row.to_numpy()
-        if missing_shares:
-            warnings.warn(
-                f"Split sheet '{ADD_SECTOR_SPLIT_FINAL_DEMAND_SHARE_SHEET}' has no share for "
-                f"(Region_from, Region_to, Commodity, Consumption category) = {sorted(missing_shares)[:5]}"
-                f"{' ...' if len(missing_shares) > 5 else ''}; a share of 0 is assumed."
-            )
 
     # --- zero masks (zero_U is built before U0: the new-commodity Use prior needs it) ----
     zero_M = _structural_zero_mask(

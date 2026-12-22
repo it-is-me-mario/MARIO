@@ -4804,6 +4804,7 @@ class Database(CoreModel):
         self.add_sectors_master = workbook.master_sheet
         self.regions_clusters = workbook.regions_clusters
         self.factors_clusters = workbook.factors_clusters
+        self.activities_clusters = workbook.activity_clusters
         self.uncertainty_values = workbook.uncertainty_values
 
         if self.meta.table == "IOT":
@@ -5070,8 +5071,13 @@ class Database(CoreModel):
         runs: MARIO builds the a-priori Use, Make, Final demand and Value added
         matrices from the original table and the split-support sheets
         (``Total outputs``, ``Supply coef``, ``Final dem share`` and the optional
-        ``Use coef``, ``Exclusions use``, ``Exclusions supply`` and ``Tolerances``), stores
-        them in ``split_<scenario>``, and hands them to CVXLab. For SUT,
+        ``Use coef``, ``Exclusions use``, ``Exclusions supply``, ``Tolerances`` and
+        ``Activities Clusters``), stores them in ``split_<scenario>``, and hands them to
+        CVXLab. The ``Type`` of a ``Use coef`` row says whether its ``Coefficient`` is a
+        coefficient (per unit of output of the activities) or a share of the total output
+        of the new commodity (final demand included); ``Region_to`` / ``Activity_to`` may
+        name a cluster of ``Regions Clusters`` or ``Activities Clusters``. Activity inventories may also use region,
+        commodity and factor clusters in ``DB Region`` / ``DB Item``. For SUT,
         ``parent_name`` / ``parent_names`` can rename split activities and
         commodities (nested ``{"Activity": {...}, "Commodity": {...}}`` mappings
         are accepted to disambiguate equal labels).

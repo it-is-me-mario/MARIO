@@ -58,7 +58,9 @@ Workbook
 Inventory sheets
    * *Activity* inventory (e.g. ``a2b_DE``): per unit of output of the new
      activity in that region, the commodities it uses (``Item type`` =
-     ``Commodity``, with ``DB Item`` and ``DB Region``), its value added
+     ``Commodity``, with ``DB Item`` and ``DB Region``; either can name a cluster
+     of ``Regions Clusters`` / ``Commodities Clusters``, and the amount is then
+     spread by the original column of the parent activity), its value added
      (``Factor of production``) and, optionally, its satellite accounts
      (``Satellite account``). If satellite values are omitted, the new activity
      inherits the intensity per unit of output of its parent.
@@ -91,13 +93,28 @@ Inventory sheets
 
 ``Use coef`` (optional, commodities split)
    ``Region_from``, ``Region_to``, ``Commodity_from``, ``Activity_to``,
-   ``Coefficient``: the use of the new commodity ``Commodity_from`` (produced
-   in ``Region_from``) per unit of total output of the activity ``Activity_to``
-   in ``Region_to``. It can be empty or list only a few cells. Only stable or
-   parent activities (with their original names) are listed: the use of a new
-   commodity by a new activity comes from the activity inventory. For a parent
-   activity the output is the output left after the split. See
-   :ref:`use of the new commodities <sut-split-use-prior>`.
+   ``Type``, ``Coefficient``: the use of the new commodity ``Commodity_from``
+   (produced in ``Region_from``) by the activity ``Activity_to`` in
+   ``Region_to``. ``Type`` (required) says what ``Coefficient`` is:
+
+   * ``Coefficient``: use per unit of total output of the activity. For a
+     parent activity the output is the output left after the split;
+   * ``Share``: a share of the intermediate use of the new commodity (see below).
+
+   ``Region_to`` and ``Activity_to`` may name a cluster of ``Regions Clusters``
+   and ``Activities Clusters`` for both types; ``Region_from`` may also be a
+   region cluster. A cluster ``coefficient`` gives ``Coefficient x`` the sum of
+   the outputs of its activities. The sheet can be empty or list only a few
+   cells. Only stable or parent activities (with their original names) are
+   listed: the use of a new commodity by a new activity comes from the activity
+   inventory. See :ref:`use of the new commodities <sut-split-use-prior>`.
+
+``Activities Clusters`` (optional)
+   Same layout as ``Regions Clusters``: one column per cluster, the header is the
+   cluster name and the members (activities of the split) are listed below. It
+   is used only by the SUT split. A cluster cannot be named like an activity or
+   ``REST`` and cannot contain another cluster; a member listed twice is kept
+   once and an activity may belong to several clusters.
 
 A split of only one kind does not need the sheet of the other kind. If it is
 present and filled, MARIO warns that it is ignored (``Supply coef`` for a
@@ -188,17 +205,38 @@ the row ``r`` and of the column ``s``:
    commodity: ``X(c_n) / X_original(c_p)``. Cells known to be zero (the
    zeros of the original table and ``Exclusions use``) get nothing and their
    share goes to the other cells.
-#. **Coefficients.** If ``Use coef`` gives a coefficient, the new commodity cell
-   becomes ``Coefficient x X(j)`` with the output of the activity in the
-   region ``s`` of the column, and the residual parent takes what is left of the
-   amount. If the residual would be negative, the whole group (all new
-   commodities and the residual parent of that cell) goes back to the baseline
-   and a single warning lists the cells affected. A coefficient on a cell known
-   to be zero is ignored with a warning.
+#. **Rows given in ``Use coef``.** A new commodity with at least one
+   ``coefficient`` or ``share`` row for a ``Region_from`` ``r`` gets that row built
+   in this order instead (a ``REST`` row alone does not count):
+
+   a. the cells of the new activities (from their inventories) and of the parent
+      activities (the baseline above, or ``Coefficient x X(j)`` with the output
+      left to the parent activity when a coefficient is given) are kept;
+   b. a ``Coefficient`` row gives ``Coefficient x X(j)`` (the sum of the outputs
+      of its activities for a cluster), a ``Share`` row gives
+      ``Coefficient x X(c_n)``, a share of the total output of the new commodity
+      in ``r``. Both are spread over their stable cells (not known to be zero) in
+      proportion to the original row of ``c_p``. Example: ``IT``, ``GLOBAL``,
+      ``battery``, ``BEVs``, ``share``, ``0.4`` sends 40 % of the output of Italian
+      batteries to the activities of the cluster ``BEVs`` in any region;
+   c. the remainder ``X(c_n)`` minus the final demand of ``c_n`` (from
+      ``Final dem share``) minus the cells above is spread over the other stable
+      cells (not named in ``Use coef``, not known to be zero) in proportion to the
+      original row of ``c_p``. A negative remainder raises an error (the data do
+      not fit the output); a positive remainder with no cell to take it is left
+      out with a warning.
+
+   Shares must be in (0, 1] and add up to at most 1 for the same ``Region_from``
+   and commodity; two rows cannot cover the same cell and a share cannot name a
+   parent activity. A coefficient on a cell known to be zero is ignored with a
+   warning. The residual parent ``c_p`` takes what is left of each original
+   cell; if that is negative it is set to zero with a warning.
 
 The three SUT models (``Split_sut``, ``Split_sut_com``, ``Split_sut_act``) measure the distance to every prior with the complete
 Kullback-Leibler distance ``x log(x / x0) - x + x0``. Only the **informed** cells enter the optimization: the cells given by a
-coefficient and the residual parent cell of the same group. The baseline of every
+coefficient or a share row (and of an explicit ``REST`` row) and the
+residual parent cell of the same columns. The remainder is informed only with an
+explicit ``REST`` row. The baseline of every
 other cell is only a first guess, used for the prior scenario
 ``split_<scenario>``; the model leaves those cells free (they are bound by the
 balances and the consistency constraints). Without ``Use coef`` the optimization

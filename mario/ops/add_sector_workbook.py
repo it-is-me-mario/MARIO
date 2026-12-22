@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 import warnings
@@ -39,6 +39,7 @@ from mario.ops.add_sector_specs import (
     ADD_SECTOR_SPLIT_TRADE_COLUMNS,
     ADD_SECTOR_SPLIT_TRADE_SHEET,
     ADVANCED_ADD_SECTOR_DB_UNITS_SHEET,
+    ADVANCED_ADD_SECTOR_ACTIVITIES_CLUSTERS_SHEET,
     ADVANCED_ADD_SECTOR_FACTORS_CLUSTERS_SHEET,
     ADVANCED_ADD_SECTOR_INVENTORY_SHEET_COLUMNS,
     ADVANCED_ADD_SECTOR_ITEMS_CLUSTERS_COLUMNS,
@@ -82,6 +83,8 @@ class AddSectorWorkbook:
     inventories_by_sheet: dict[str, pd.DataFrame]
     split_info: dict[str, pd.DataFrame] | None = None
     intermediate_steps: dict[str, list[str]] | None = None
+    # SUT split only: clusters of activities used by the "Use coef" sheet
+    activity_clusters: dict[str, list[str]] = field(default_factory=dict)
 
 
 def build_add_sector_master_sheet(
@@ -321,6 +324,10 @@ def write_add_sector_workbook(
             index=False,
         )
         items_clusters.to_excel(writer, sheet_name=item_clusters_sheet, index=False)
+        if table == SUT:
+            items_clusters.to_excel(
+                writer, sheet_name=ADVANCED_ADD_SECTOR_ACTIVITIES_CLUSTERS_SHEET, index=False
+            )
         db_units.to_excel(writer, sheet_name=ADVANCED_ADD_SECTOR_DB_UNITS_SHEET, index=False)
         if redefine_uncertainties:
             build_uncertainties_sheet().to_excel(
@@ -395,6 +402,7 @@ def write_inventory_templates_to_workbook(
             _write_sheet(writer, ADD_SECTOR_SPLIT_OUTPUT_SHEET, build_split_sut_total_outputs_template())
             _write_sheet(writer, ADD_SECTOR_SPLIT_SUPPLY_COEF_SHEET, build_split_supply_coef_template())
             _write_sheet(writer, ADD_SECTOR_SPLIT_USE_COEF_SHEET, build_split_use_coef_template())
+            _write_sheet(writer, ADVANCED_ADD_SECTOR_ACTIVITIES_CLUSTERS_SHEET, build_items_clusters_sheet())
             _write_sheet(
                 writer, ADD_SECTOR_SPLIT_FINAL_DEMAND_SHARE_SHEET, build_split_final_demand_share_template()
             )
@@ -516,6 +524,11 @@ def read_add_sector_workbook(
         inventories_by_sheet=inventories_by_sheet,
         split_info=split_info,
         intermediate_steps=_parse_intermediate_steps(sheets.get("Intermediate steps")),
+        activity_clusters=(
+            _parse_cluster_sheet(sheets.get(ADVANCED_ADD_SECTOR_ACTIVITIES_CLUSTERS_SHEET, pd.DataFrame()))
+            if table == SUT
+            else {}
+        ),
     )
 
 
@@ -959,6 +972,19 @@ def _parse_optional_split_sheet(
     return _parse_split_sheet(sheets, sheet_name=sheet_name, columns=columns)
 
 
+def _with_use_coef_type_column(sheets: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
+    """Add an empty ``Type`` column to a ``Use coef`` sheet written before the column existed.
+
+    An empty sheet keeps working; a sheet with rows is rejected later, when the rows are validated.
+    """
+
+    sheet = sheets.get(ADD_SECTOR_SPLIT_USE_COEF_SHEET)
+    type_column = ADD_SECTOR_SPLIT_USE_COEF_COLUMNS["type"]
+    if sheet is None or type_column in sheet.columns:
+        return sheets
+    return {**sheets, ADD_SECTOR_SPLIT_USE_COEF_SHEET: sheet.assign(**{type_column: None})}
+
+
 def _parse_sut_split_sheets(
     sheets: dict[str, pd.DataFrame], *, variant: str = SUT_SPLIT_BOTH
 ) -> dict[str, pd.DataFrame]:
@@ -988,7 +1014,7 @@ def _parse_sut_split_sheets(
             columns=ADD_SECTOR_SPLIT_SUPPLY_COEF_COLUMNS,
         ),
         ADD_SECTOR_SPLIT_USE_COEF_SHEET: _parse_optional_split_sheet(
-            sheets,
+            _with_use_coef_type_column(sheets),
             sheet_name=ADD_SECTOR_SPLIT_USE_COEF_SHEET,
             columns=ADD_SECTOR_SPLIT_USE_COEF_COLUMNS,
         ),
@@ -1181,6 +1207,7 @@ def _copy_add_sector_workbook(workbook: AddSectorWorkbook) -> AddSectorWorkbook:
         ),
         intermediate_steps=({k: list(v) for k, v in workbook.intermediate_steps.items()}
                             if workbook.intermediate_steps is not None else None),
+        activity_clusters={key: list(values) for key, values in workbook.activity_clusters.items()},
     )
 
 
@@ -1580,6 +1607,7 @@ def merge_add_sector_workbooks(
         },
         split_info=_merge_split_info(copied),
         intermediate_steps=plans[0] if plans else None,
+        activity_clusters=copied[0].activity_clusters,
     )
 
 

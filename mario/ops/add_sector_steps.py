@@ -208,6 +208,7 @@ def _attach(instance, workbook):
     instance.regions_clusters = workbook.regions_clusters
     instance.sectors_clusters = workbook.item_clusters
     instance.factors_clusters = workbook.factors_clusters
+    instance.activities_clusters = workbook.activity_clusters
     instance.uncertainty_values = workbook.uncertainty_values
     instance.split_info = workbook.split_info or {}
     instance.inventories = group_inventories_by_target(workbook)
