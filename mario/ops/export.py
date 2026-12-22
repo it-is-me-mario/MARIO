@@ -568,11 +568,27 @@ def _matrix_flat_with_units(
     flat = _matrix_to_flat_frame(matrix_name, frame, scenario=scenario)
     is_coefficient = matrix_name not in _FLOW_MATRIX_NAMES
     unit = _flat_units_column(flat, lookups, is_coefficient=is_coefficient)
-    if matrix_name.startswith(("IMP", "imp", "IM", "im")):
-        from mario.model.configuration import configuration_values
+    from mario.model.configuration import configuration_values
 
-        numerator = configuration_values(database).get("import_unit", "")
-        unit = pd.Series(numerator, index=flat.index)
+    import_unit = configuration_values(database).get("import_unit", "")
+    native_imports = matrix_name.startswith(("IMP", "imp", "IM", "im"))
+    if import_unit == "commodity-specific":
+        mask = pd.Series(native_imports, index=flat.index)
+        factor_column = f"{_MASTER_INDEX['f']}_from"
+        if factor_column in flat:
+            mask |= flat[factor_column].eq("imports")
+        if mask.any():
+            numerator = flat.loc[mask, f"{_MASTER_INDEX['c']}_from"].map(
+                lookups.get(_MASTER_INDEX["c"], {})
+            )
+            if numerator.isna().any():
+                raise WrongInput("Hybrid import rows require a declared unit for each commodity.")
+            if is_coefficient:
+                denominator = _resolve_side_units(flat, lookups, side="to", priority=_DENOMINATOR_SET_PRIORITY)
+                numerator = numerator + "/" + denominator.loc[mask]
+            unit.loc[mask] = numerator
+    elif native_imports:
+        unit = pd.Series(import_unit, index=flat.index)
         if is_coefficient:
             denominator = _resolve_side_units(flat, lookups, side="to", priority=_DENOMINATOR_SET_PRIORITY)
             unit = unit + "/" + denominator

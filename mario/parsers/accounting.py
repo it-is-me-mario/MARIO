@@ -59,6 +59,8 @@ def flat_import_frames(data, manifest):
         columns = _flat_axis(subset, declaration, "columns")
         row_codes, row_axis = pd.factorize(rows, sort=False)
         col_codes, col_axis = pd.factorize(columns, sort=False)
+        row_axis.names = rows.names
+        col_axis.names = columns.names
         if pd.MultiIndex.from_arrays([row_codes, col_codes]).has_duplicates:
             raise WrongInput(f"Accounting bundle contains duplicate cells in {name}.")
         values = np.zeros((len(row_axis), len(col_axis)))

@@ -52,7 +52,9 @@ from domestic production.
 
 Switch an extracted database using
 :meth:`db.to_import_representation() <mario.Database.to_import_representation>`.
-The conversion applies to every scenario and preserves import detail.
+The conversion applies to every scenario and preserves import detail. Hybrid
+SUTs require commodity-classified imports to retain physical and monetary units
+per product; see :doc:`hybrid regional extraction <mrio_to_srio>`.
 It recognizes the explicit ``imports`` accounts created by extraction.
 
 .. code-block:: python

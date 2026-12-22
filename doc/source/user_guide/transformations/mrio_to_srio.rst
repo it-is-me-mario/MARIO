@@ -50,6 +50,39 @@ for the IOT/SUT blocks, coefficients and reversible conversion.
 This operation changes the model boundary. Inspect the new trade accounts
 before interpreting regional value added or final demand.
 
+Hybrid supply-use tables
+------------------------
+
+For a hybrid SUT, keep imports classified by commodity. With the EXIOBASE
+hybrid bundle available locally:
+
+.. code-block:: python
+
+   hybrid = mario.hybrid_sut_exiobase(
+       path="/path/to/exiobase-hybrid", calc_all=False,
+   )
+   regional = hybrid.to_single_region(
+       hybrid.regions[0], imports_by="commodity",
+       import_representation="separate", inplace=False,
+   )
+
+See :func:`mario.hybrid_sut_exiobase` for the required source files.
+``IMP_a``, ``IMP_c`` and ``IMP_Y`` retain
+quantities in each imported commodity's declared unit. ``trade_resolution``
+can sum foreign origins or retain them; it does not sum different products.
+The default factor-account representation is supported as well. Its shared
+``imports`` unit is marked ``commodity-specific``; use the Commodity unit for
+each classified row. Flat exports resolve these units for both representations
+and for import coefficients. Database exports preserve the accounting metadata
+and commodity unit table on reload.
+
+Total imports without a product classification and imports attributed to
+activities remain unsupported for hybrid tables. Extraction also rejects
+outgoing cross-border supply routed to activity final demand and imported
+activity final demand: these paths would combine or allocate quantities across
+products whose units can differ. Domestic supply, use, factor accounts and
+satellite flows retain their original values. No unit conversion is performed.
+
 Classify imports and choose source-region detail
 ------------------------------------------------
 
@@ -191,7 +224,7 @@ the baseline and discards other scenarios.
      - Retained transactions, final demand with exports, factors with
        intermediate imports, and direct environmental accounts.
 
-Imports are exogenous monetary inputs, not domestic value added, even though
+Imports are exogenous inputs, not domestic value added, even though
 their accounts share the factor matrices. Their upstream foreign emissions
 are not added to domestic environmental accounts. Imported final demand is
 retained in ``VY`` for both table types, including the default extraction.

@@ -285,6 +285,10 @@ def _tuple_from_set_columns(
             if other_value != "" and not pd.isna(other_value):
                 value = other_value
         if value == "" or pd.isna(value):
+            # Classified factor rows have intentionally empty descriptors for
+            # original domestic factors. Preserve their positions in the layout.
+            if expected_names[-1] in {_MASTER_INDEX["f"], _MASTER_INDEX["k"]} and name != expected_names[-1]:
+                values.append(None)
             continue
         values.append(value)
     return tuple(values)
